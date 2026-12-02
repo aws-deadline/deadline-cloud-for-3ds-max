@@ -29,6 +29,7 @@ from deadline.client.dataclasses import SubmitterInfo
 from deadline.client.exceptions import DeadlineOperationCanceled, DeadlineOperationError
 from deadline.client.job_bundle._yaml import deadline_yaml_dump
 from deadline.client.job_bundle.submission import AssetReferences
+from deadline.client.ui.dataclasses import HostRequirements
 from deadline.client.ui.dialogs._types import JobBundlePurpose
 from deadline.client.ui.pre_gui_hooks import (
     PreGuiHookContext,
@@ -286,6 +287,9 @@ def on_create_job_bundle_callback(
     settings.input_directories = sorted(attachments.input_directories)
     settings.input_filenames = sorted(attachments.input_filenames)
 
+    # Remember the Host requirements tab for the next time the dialog opens on this scene.
+    settings.host_requirements = host_requirements
+
     # Save sticky settings
     settings.save_sticky_settings()
 
@@ -300,6 +304,25 @@ def _pre_gui_hook_confirm_callback(parent):
     if str2bool(get_setting("settings.auto_accept")):
         return None
     return qt_hook_confirmation(parent)
+
+
+def _sticky_host_requirements(value: Any) -> Optional[HostRequirements]:
+    """Turn the sticky ``host_requirements`` value back into the Host requirements tab state.
+
+    ``None`` (or a value that isn't a dict) opens the tab on "Run on all available worker hosts".
+    A dict is the OpenJD ``hostRequirements`` value the tab returned last time; an empty dict
+    means the artist chose "Run on worker hosts that meet the following requirements" and left
+    every field empty, so it is restored as that choice rather than dropped. A dict that
+    deadline-cloud can't parse (for example a hand-edited sticky file) falls back to the default
+    with a warning instead of keeping the submitter from opening.
+    """
+    if not isinstance(value, dict):
+        return None
+    try:
+        return HostRequirements.from_dict(value)
+    except (TypeError, ValueError, AttributeError) as e:
+        _logger.warning(f"Ignoring the saved host requirements {value!r}: {e}")
+        return None
 
 
 def show_job_bundle_submitter():
@@ -505,6 +528,7 @@ def show_job_bundle_submitter():
             parent=main_window,
             f=Qt.Tool,
             show_host_requirements_tab=True,
+            host_requirements=_sticky_host_requirements(render_settings.host_requirements),
             submitter_info=submitter_info,
         )
     except Exception:

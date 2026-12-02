@@ -33,10 +33,12 @@ class _Superclass:
 
 
 class _Reader:
-    """A tyCache object or modifier with a filename property."""
+    """A tyCache object or modifier with a filename property (and, for a modifier, a mode)."""
 
-    def __init__(self, filename) -> None:
+    def __init__(self, filename, mode=None) -> None:
         self.props: Dict[str, object] = {"filename": filename}
+        if mode is not None:
+            self.props["mode"] = mode
 
 
 class _FakeRuntime:
@@ -46,7 +48,7 @@ class _FakeRuntime:
         self._instances: Dict[int, List[_Reader]] = {}
         if tyflow:
             tycache_object = _MaxClass("tyCache")
-            tycache_modifier = _MaxClass("TYCACHE")  # MAXScript names ignore case
+            tycache_modifier = _MaxClass("TYCACHEMODIFIER")  # MAXScript names ignore case
             geometry.append(tycache_object)
             modifiers.append(tycache_modifier)
             self._instances[id(tycache_object)] = readers["object"]
@@ -68,10 +70,14 @@ class _FakeRuntime:
         obj.props[name] = value
 
 
-def _runtime(tyflow: bool = True, objects=(), modifiers=()) -> _FakeRuntime:
+def _runtime(tyflow: bool = True, objects=(), modifiers=(), modifier_mode=1) -> _FakeRuntime:
+    """Modifiers default to mode 1, "Save in external file"."""
     return _FakeRuntime(
         tyflow,
-        {"object": [_Reader(f) for f in objects], "modifier": [_Reader(f) for f in modifiers]},
+        {
+            "object": [_Reader(f) for f in objects],
+            "modifier": [_Reader(f, modifier_mode) for f in modifiers],
+        },
     )
 
 
@@ -133,7 +139,8 @@ class TestCacheFiles:
         }
 
     def test_relative_filename_resolves_against_scene_folder(self, tmp_path: Path) -> None:
-        fake = _runtime(objects=["cache\\smoke_00001.tyc"])
+        _touch(tmp_path / "cache", "smoke_00001.tyc")
+        fake = _runtime(objects=["cache/smoke_00001.tyc"])
         with patch.object(tyflow_utils, "rt", fake):
             found = tyflow_utils.get_tyflow_cache_files(str(tmp_path))
 
@@ -143,24 +150,49 @@ class TestCacheFiles:
         assert Path(path).name.endswith("smoke_00001.tyc")
 
     def test_prt_partitions(self, tmp_path: Path) -> None:
+        # File names as tyFlow 2.101's Particle Export operator writes them for PRTFilename
+        # "smoke_": "<PRTFilename>_partXXXofYYY_<frame>.prt".
         _touch(
             tmp_path,
-            "dust_part1of3_0010.prt",
-            "dust_part2of3_0010.prt",
-            "dust_part3of3_0010.prt",
-            "dust_part1of3_0011.prt",
-            "other_part1of3_0010.prt",
+            "smoke__part001of003_00001.prt",
+            "smoke__part002of003_00001.prt",
+            "smoke__part003of003_00001.prt",
+            "smoke__part001of003_00002.prt",
+            "smoke__part002of003_00002.prt",
+            "other__part001of003_00001.prt",
         )
-        fake = _runtime(objects=[str(tmp_path / "dust_part2of3_0010.prt")])
+        fake = _runtime(objects=[str(tmp_path / "smoke__part002of003_00001.prt")])
         with patch.object(tyflow_utils, "rt", fake):
             found = tyflow_utils.get_tyflow_cache_files(str(tmp_path))
 
         assert {Path(p).name for p in found} == {
-            "dust_part1of3_0010.prt",
-            "dust_part2of3_0010.prt",
-            "dust_part3of3_0010.prt",
+            "smoke__part001of003_00001.prt",
+            "smoke__part002of003_00001.prt",
+            "smoke__part003of003_00001.prt",
         }
-        assert "dust_part1of3_0011.prt" in {Path(p).name for p in expand_file_sequences(found)}
+        # expand_file_sequences then adds each partition's other frames.
+        assert {Path(p).name for p in expand_file_sequences(found)} == {
+            "smoke__part001of003_00001.prt",
+            "smoke__part002of003_00001.prt",
+            "smoke__part003of003_00001.prt",
+            "smoke__part001of003_00002.prt",
+            "smoke__part002of003_00002.prt",
+        }
+
+    def test_class_names_match_tyflow(self) -> None:
+        """The class names tyFlow 2.101 registers in 3ds Max 2026."""
+        assert tyflow_utils.TYFLOW_CACHE_READER_CLASSES == (
+            ("GeometryClass", "tyCache"),
+            ("Modifier", "tyCachemodifier"),
+        )
+
+    def test_tycache_modifier_class_named_tycache_is_not_a_reader(self) -> None:
+        """Only tyFlow's real modifier class name counts: a modifier class called "tyCache"
+        (tyFlow has none) must not be listed."""
+        fake = _runtime(tyflow=False, modifiers=["C:/c.tycm"])
+        fake.Modifier.classes.append(_MaxClass("tyCache"))
+        with patch.object(tyflow_utils, "rt", fake):
+            assert tyflow_utils.get_tyflow_cache_readers() == []
 
     def test_instanced_modifier_caches(self, tmp_path: Path) -> None:
         _touch(tmp_path, "cache.tycm", "cache [P1TV39].tycm", "cache_[A8MMDR].tycm", "cache2.tycm")
@@ -173,6 +205,20 @@ class TestCacheFiles:
             "cache [P1TV39].tycm",
             "cache_[A8MMDR].tycm",
         }
+
+    def test_modifier_with_cache_in_max_file_is_skipped(self, tmp_path: Path) -> None:
+        """mode 0 keeps the cache in the .max file, so filename isn't read."""
+        _touch(tmp_path, "cache.tycm")
+        fake = _runtime(modifiers=[str(tmp_path / "cache.tycm")], modifier_mode=0)
+        with patch.object(tyflow_utils, "rt", fake):
+            assert tyflow_utils.get_tyflow_cache_files(str(tmp_path)) == set()
+            assert tyflow_utils.retarget_tyflow_cache_readers(lambda p: "D:/x.tycm") == 0
+        assert fake.set_calls == []
+
+    def test_missing_file_is_skipped(self, tmp_path: Path) -> None:
+        fake = _runtime(objects=[str(tmp_path / "gone_00001.tyc")])
+        with patch.object(tyflow_utils, "rt", fake):
+            assert tyflow_utils.get_tyflow_cache_files(str(tmp_path)) == set()
 
     @pytest.mark.parametrize("filename", ["", None, "undefined"])
     def test_reader_without_a_file_is_skipped(self, tmp_path: Path, filename) -> None:

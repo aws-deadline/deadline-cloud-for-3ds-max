@@ -9,18 +9,23 @@ running 3ds Max has loaded, and does nothing when they aren't there. A 3ds Max w
 scene without tyFlow objects, is unaffected, and no tyFlow name is ever evaluated as MAXScript.
 
 Two tyFlow classes read a cache from the file named by their ``filename`` property
-(https://docs.tyflow.com/tyflow_objects/tyCache/, https://docs.tyflow.com/tyflow_modifiers/tyCache/):
+(https://docs.tyflow.com/tyflow_objects/tyCache/, https://docs.tyflow.com/tyflow_modifiers/tyCache/).
+Their MAXScript class names were checked against tyFlow 2.101 in 3ds Max 2026:
 
-* The tyCache object (``GeometryClass``). Its filename is any one file of a ``.tyc`` or ``.prt``
-  sequence, or an Alembic file, and tyFlow loads the rest of the sequence from the same folder.
-  A PRT sequence can be split into partitions named ``<name>_partXXXofYYY_<frame>.prt``, and
-  tyFlow loads every partition it finds.
-* The tyCache modifier, which can read its cache from an external ``.tycm`` file. When the
-  modifier is instanced across objects, tyFlow appends a 6-character hash in square brackets to
-  that filename for each object (``cache [P1TV39].tycm``).
+* The tyCache object, ``tyCache`` (a ``GeometryClass``). Its filename is any one file of a
+  ``.tyc`` or ``.prt`` sequence, or an Alembic file, and tyFlow loads the rest of the sequence from
+  the same folder. tyFlow's Particle Export operator splits a PRT sequence into partitions named
+  ``<name>_partXXXofYYY_<frame>.prt`` (``smoke__part001of100_00001.prt``), and the tyCache object
+  loads every partition it finds.
+* The tyCache modifier, ``tyCachemodifier`` (a ``Modifier``), which reads its cache from an
+  external ``.tycm`` file when its ``mode`` is 1 ("Save in external file"); with ``mode`` 0 the
+  cache is stored in the .max file and ``filename`` isn't read. When the modifier is instanced
+  across objects, tyFlow appends a 6-character hash in square brackets to that filename for each
+  object (``cache [P1TV39].tycm``).
 
-Asset Tracking lists a tyCache object's files only when the object's "Cache file enumeration"
-option is on, so the submitter and the adaptor read these paths from the tyFlow objects too.
+Asset Tracking lists the one file each reader names, but not the other files tyFlow loads with it
+(the other partitions of a PRT frame, the per-object files of an instanced modifier), so the
+submitter and the adaptor read these paths from the tyFlow objects themselves.
 """
 
 from __future__ import annotations
@@ -38,11 +43,14 @@ _logger = logging.getLogger(__name__)
 # (MAXScript superclass, class name) of each tyFlow class that reads a cache file.
 TYFLOW_CACHE_READER_CLASSES: Tuple[Tuple[str, str], ...] = (
     ("GeometryClass", "tyCache"),
-    ("Modifier", "tyCache"),
+    ("Modifier", "tyCachemodifier"),
 )
 
 # The property of a tyFlow cache reader that names the cache file.
 TYFLOW_FILENAME_PROPERTY = "filename"
+
+# tyCachemodifier.mode value for "Save in external file", the only mode that reads ``filename``.
+_MODIFIER_EXTERNAL_FILE_MODE = 1
 
 _MODIFIER_CACHE_EXTENSION = ".tycm"
 _PRT_PARTITION = re.compile(r"^(?P<head>.*_part)\d+(?P<tail>of\d+_.*\.prt)$", re.IGNORECASE)
@@ -79,21 +87,37 @@ def is_tyflow_available() -> bool:
     )
 
 
-def get_tyflow_cache_readers() -> List[Any]:
-    """
-    Return every tyCache object and tyCache modifier in the scene, or an empty list when tyFlow
-    isn't loaded.
-    """
-    readers: List[Any] = []
+def _reader_instances() -> List[Tuple[str, Any]]:
+    """Return ``(superclass name, instance)`` for every tyFlow cache reader in the scene."""
+    readers: List[Tuple[str, Any]] = []
     for superclass, name in TYFLOW_CACHE_READER_CLASSES:
         cls = find_max_class(superclass, name)
         if cls is None:
             continue
         try:
-            readers.extend(list(rt.getClassInstances(cls)))
+            readers.extend((superclass, r) for r in rt.getClassInstances(cls))
         except Exception as e:
             _logger.debug(f"Could not list the {superclass} {name} instances: {e}")
     return readers
+
+
+def get_tyflow_cache_readers() -> List[Any]:
+    """
+    Return every tyCache object and tyCache modifier in the scene, or an empty list when tyFlow
+    isn't loaded.
+    """
+    return [reader for _, reader in _reader_instances()]
+
+
+def _reads_external_file(superclass: str, reader: Any) -> bool:
+    """A tyCache modifier reads ``filename`` only in "Save in external file" mode."""
+    if superclass != "Modifier":
+        return True
+    try:
+        return int(rt.getProperty(reader, "mode")) == _MODIFIER_EXTERNAL_FILE_MODE
+    except Exception as e:
+        _logger.debug(f"Could not read the mode of {reader}: {e}")
+        return False
 
 
 def get_reader_filename(reader: Any) -> str:
@@ -145,14 +169,20 @@ def get_tyflow_cache_files(base_dir: str) -> Set[str]:
 
     Relative paths are resolved against ``base_dir`` (the scene's folder). Each reader's file is
     returned with the partitions or per-object files tyFlow loads with it. Pass the result through
-    ``expand_file_sequences`` to add the other frames of each sequence.
+    ``expand_file_sequences`` to add the other frames of each sequence. A tyCache modifier that
+    keeps its cache in the .max file, and a file that doesn't exist, are left out.
     """
     files: Set[str] = set()
-    for reader in get_tyflow_cache_readers():
+    for superclass, reader in _reader_instances():
+        if not _reads_external_file(superclass, reader):
+            continue
         value = get_reader_filename(reader)
         if not value:
             continue
         path = os.path.abspath(os.path.normpath(os.path.join(base_dir, value)))
+        if not os.path.isfile(path):
+            _logger.debug(f"Skipping the missing tyFlow cache file {path}")
+            continue
         files.add(path)
         files.update(_companion_files(path))
     if files:
@@ -175,7 +205,9 @@ def retarget_tyflow_cache_readers(
     """
     skipped = {ntpath.normcase(ntpath.normpath(p)) for p in skip}
     changed = 0
-    for reader in get_tyflow_cache_readers():
+    for superclass, reader in _reader_instances():
+        if not _reads_external_file(superclass, reader):
+            continue
         original = get_reader_filename(reader)
         if not original or ntpath.normcase(ntpath.normpath(original)) in skipped:
             continue

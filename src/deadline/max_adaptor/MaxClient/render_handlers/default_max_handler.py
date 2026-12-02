@@ -25,6 +25,7 @@ from deadline.max_shared.utilities.max_utils import (
     get_render_elements,
     is_output_asset,
 )
+from deadline.max_shared.utilities.tyflow_utils import retarget_tyflow_cache_readers
 
 if TYPE_CHECKING:
     from deadline.max_adaptor.MaxClient.render_element_manager import RenderElementManager
@@ -587,6 +588,11 @@ class DefaultMaxHandler:
         the scene is already open from its mapped path, and the adaptor sets output paths for each
         frame. Failures are logged and skipped so one bad asset can't stop the render.
 
+        When tyFlow is loaded, its tyCache objects and modifiers are then pointed at their mapped
+        files too, because Asset Tracking lists their files only when the object's "Cache file
+        enumeration" option is on. A reader whose file this retarget already mapped is skipped,
+        so no path is mapped twice.
+
         Not called by the base handler. A renderer handler opts in from ``_apply_path_mapping``.
         """
         if self.map_path is None:
@@ -609,6 +615,7 @@ class DefaultMaxHandler:
         # 3ds Max runs on Windows only, so compare paths with Windows rules (ntpath) on any host.
         scene_file = ntpath.normcase(ntpath.normpath(f"{rt.maxFilePath}{rt.maxFileName}"))
         mapped_count = 0
+        mapped_paths: set[str] = set()
         for file in files:
             original_path = str(file)
             if not original_path or original_path.lower() == "undefined":
@@ -633,6 +640,7 @@ class DefaultMaxHandler:
                 continue
             if retargeted:
                 mapped_count += 1
+                mapped_paths.add(mapped_path)
                 self.log_to_console(f"Retargeted asset: {original_path} -> {mapped_path}")
             else:
                 self.log_to_console(
@@ -640,6 +648,12 @@ class DefaultMaxHandler:
                 )
 
         self.log_to_console(f"Asset path mapping complete: {mapped_count} assets retargeted")
+
+        tyflow_count = retarget_tyflow_cache_readers(
+            self.map_path, skip=mapped_paths, log=self.log_to_console
+        )
+        if tyflow_count:
+            self.log_to_console(f"Retargeted {tyflow_count} tyFlow cache reader(s)")
 
     def log_to_console(self, message: str) -> None:
         """

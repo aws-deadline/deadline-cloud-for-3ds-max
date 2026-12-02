@@ -7,16 +7,19 @@ Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 from __future__ import annotations
 
 import glob
+import json
 import logging
 import os
 import re
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime
-from typing import BinaryIO, Callable, Iterator
+from typing import BinaryIO, Callable, Iterable, Iterator
 
 from openjd.adaptor_runtime.adaptors import Adaptor, AdaptorDataValidators, SemanticVersion
+from openjd.adaptor_runtime.adaptors import PathMappingRule
 from openjd.adaptor_runtime.adaptors.configuration import AdaptorConfiguration
 from openjd.adaptor_runtime.app_handlers import RegexHandler
 from openjd.adaptor_runtime.application_ipc import ActionsQueue, AdaptorServer
@@ -118,6 +121,69 @@ _MAX_INIT_KEYS = {
     "pixel_aspect",
 }
 
+# Arnold reads path mapping rules from the JSON file named by this environment variable.
+_ARNOLD_PATHMAP_ENV = "ARNOLD_PATHMAP"
+
+# Characters that are special in every regular-expression flavor. Arnold's pathmap keys are
+# regular expressions, but its documentation doesn't name the flavor, so only these are escaped:
+# a backslash before any other character isn't portable between flavors.
+_REGEX_SPECIAL_CHARACTERS = frozenset(".^$*+?()[]{}|\\")
+
+
+def _arnold_regex_escape(text: str) -> str:
+    return "".join(f"\\{c}" if c in _REGEX_SPECIAL_CHARACTERS else c for c in text)
+
+
+def _forward_slash_dir(path: str) -> str:
+    """Return ``path`` with forward slashes and exactly one trailing slash."""
+    return path.replace("\\", "/").rstrip("/") + "/"
+
+
+def _is_same_or_under(path: str, root: str, case_insensitive: bool) -> bool:
+    path, root = _forward_slash_dir(path), _forward_slash_dir(root)
+    if case_insensitive:
+        path, root = path.lower(), root.lower()
+    return path.startswith(root)
+
+
+def _arnold_pathmap_rules(rules: Iterable[PathMappingRule]) -> tuple[dict[str, str], list[str]]:
+    """
+    Convert the adaptor's path mapping rules to Arnold pathmap entries.
+
+    Each entry maps a regular expression to a replacement. The expression is anchored at the
+    start of the path and ends at a directory boundary, so ``C:/Projects`` doesn't match
+    ``C:/ProjectsOld`` or a path that only contains it. Arnold replaces backslashes with forward
+    slashes before it applies the pathmap, so both sides use forward slashes. A Windows drive
+    letter matches either case, as Windows does.
+
+    A rule is left out when any rule's destination is under its source, for example source
+    ``C:/`` and destination ``C:/ProgramData/Amazon/OpenJD/...``. The scene's paths are mapped
+    once in 3ds Max before rendering, and paths from job parameters are mapped by Deadline Cloud,
+    so Arnold sees paths that are already under a destination. Such a rule would match them
+    again and map them to a path that doesn't exist.
+
+    :returns: (entries for the "windows" key of the pathmap file, descriptions of skipped rules)
+    """
+    rules = list(rules)
+    destinations = [rule.destination_path for rule in rules]
+    entries: dict[str, str] = {}
+    skipped: list[str] = []
+    for rule in rules:
+        # Windows compares paths without regard to case; the sources here are Windows paths
+        # because 3ds Max only runs on Windows.
+        windows_source = rule.to_dict()["source_path_format"].lower() == "windows"
+        if any(_is_same_or_under(d, rule.source_path, windows_source) for d in destinations):
+            skipped.append(f"{rule.source_path} -> {rule.destination_path}")
+            continue
+
+        source = _forward_slash_dir(rule.source_path)
+        pattern = "^" + _arnold_regex_escape(source)
+        if windows_source and re.match(r"^[A-Za-z]:/", source):
+            drive = source[0]
+            pattern = f"^[{drive.upper()}{drive.lower()}]" + _arnold_regex_escape(source[1:])
+        entries[pattern] = _forward_slash_dir(rule.destination_path)
+    return entries, skipped
+
 
 def _check_for_exception(func: Callable) -> Callable:
     """
@@ -152,6 +218,7 @@ class MaxAdaptor(Adaptor[AdaptorConfiguration]):
     _exc_info: Exception | None = None
     _license_scan_since: datetime | None = None
     _performing_cleanup = False
+    _arnold_pathmap_dir: tempfile.TemporaryDirectory | None = None
 
     @property
     def integration_data_interface_version(self) -> SemanticVersion:
@@ -354,12 +421,69 @@ class MaxAdaptor(Adaptor[AdaptorConfiguration]):
         else:
             os.environ["PYTHONPATH"] = python_path_addition
 
+        if str(self.init_data.get("renderer", "")).startswith("Arnold"):
+            self._setup_arnold_pathmapping()
+
         # PythonHost executes 3ds Max with scripts from cli
         self._max_client = LoggingSubprocess(
             args=self._executable_handler.calculate_execution_parameters(self.max_client_path),
             stdout_handler=regexhandler,
             stderr_handler=regexhandler,
         )
+
+    def _setup_arnold_pathmapping(self) -> None:
+        """
+        Give Arnold the job's path mapping rules, so files that Arnold opens itself are found on
+        the worker: VDB volumes, textures and the files that .ass stand-ins reference, which 3ds
+        Max never sees.
+
+        Arnold reads rules from the JSON file named by ARNOLD_PATHMAP and applies the entries
+        under the running OS's key, here "windows"
+        (https://help.autodesk.com/view/ARNOL/ENU/?guid=arnold_user_guide_ac_rendering_ac_path_mapping_html).
+        The file is written to a private temporary folder before 3ds Max starts, so MAXtoA
+        inherits the variable, and removed in on_cleanup.
+
+        An ARNOLD_PATHMAP that is already set (by a queue environment, for example) is left as it
+        is, so a studio's own pathmap keeps working.
+        """
+        if not self.path_mapping_rules:
+            return
+        existing = os.environ.get(_ARNOLD_PATHMAP_ENV)
+        if existing:
+            _logger.info(
+                f"{_ARNOLD_PATHMAP_ENV} is already set to '{existing}'; "
+                "not replacing it with the job's path mapping rules"
+            )
+            return
+
+        entries, skipped = _arnold_pathmap_rules(self.path_mapping_rules)
+        for rule in skipped:
+            _logger.info(
+                f"Not passing path mapping rule {rule} to Arnold: its destination is under its "
+                "source, so Arnold would map paths that are already mapped"
+            )
+        if not entries:
+            return
+
+        self._arnold_pathmap_dir = tempfile.TemporaryDirectory(prefix="deadline-arnold-")
+        pathmap_file = os.path.join(self._arnold_pathmap_dir.name, "arnold_pathmap.json")
+        with open(pathmap_file, "w", encoding="utf8") as f:
+            json.dump({"windows": entries}, f, indent=1)
+        os.environ[_ARNOLD_PATHMAP_ENV] = pathmap_file
+        _logger.info(f"Set {_ARNOLD_PATHMAP_ENV}={pathmap_file} with {len(entries)} rule(s)")
+
+    def _cleanup_arnold_pathmapping(self) -> None:
+        """Remove the pathmap file that _setup_arnold_pathmapping wrote, if it wrote one."""
+        if self._arnold_pathmap_dir is None:
+            return
+        pathmap_file = os.path.join(self._arnold_pathmap_dir.name, "arnold_pathmap.json")
+        if os.environ.get(_ARNOLD_PATHMAP_ENV) == pathmap_file:
+            del os.environ[_ARNOLD_PATHMAP_ENV]
+        try:
+            self._arnold_pathmap_dir.cleanup()
+        except OSError as e:
+            _logger.warning(f"Could not remove {self._arnold_pathmap_dir.name}: {e}")
+        self._arnold_pathmap_dir = None
 
     def _populate_action_queue(self) -> None:
         """
@@ -617,6 +741,7 @@ class MaxAdaptor(Adaptor[AdaptorConfiguration]):
             if self._server_thread.is_alive():
                 _logger.error("Failed to shutdown the Max Adaptor server.")
 
+        self._cleanup_arnold_pathmapping()
         self._performing_cleanup = False
 
     def on_cancel(self):

@@ -65,6 +65,21 @@ class ArnoldHandler(DefaultMaxHandler):
         if not current_renderer.startswith("Arnold"):
             rt.renderers.current = rt.Arnold()
 
+    def _apply_path_mapping(self) -> None:
+        """
+        Point the scene's file references at the files job attachments downloaded.
+
+        Arnold jobs need this for files that 3ds Max plugins load themselves rather than
+        Arnold, such as tyCache particle caches: the adaptor's ``ARNOLD_PATHMAP`` file (written
+        by ``MaxAdaptor`` before 3ds Max starts) only reaches paths that Arnold opens. Every file
+        Asset Tracking lists is retargeted, so VDB volumes and bitmaps are pointed at the
+        downloaded copies here too; ``MaxAdaptor`` leaves out of ``ARNOLD_PATHMAP`` any rule that
+        could map one of these already-mapped paths a second time.
+        """
+        if self.map_path is None:
+            return
+        self._retarget_scene_assets()
+
     @staticmethod
     def _normalize_mxs_str(value: Any) -> str:
         """

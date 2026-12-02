@@ -211,3 +211,91 @@ class TestRenderSubmitterUISettings:
         assert "name" in written_data
         assert "project_path" not in written_data
         assert "renderer" not in written_data
+
+
+class TestStickyHostRequirements:
+    """The Host requirements tab is a sticky setting (GitHub issue #319)."""
+
+    HOST_REQUIREMENTS = {
+        "attributes": [{"name": "attr.site", "anyOf": ["cloud"]}],
+        "amounts": [{"name": "amount.worker.vcpu", "min": 8}],
+    }
+
+    @pytest.fixture
+    def scene_dir(self, tmp_path):
+        """Point the scene at a real folder so the sticky file is read and written on disk."""
+        with patch("deadline.max_submitter.data_classes.rt") as mock:
+            mock.maxFilePath = str(tmp_path) + "/"
+            mock.maxFileName = "shot.max"
+            yield tmp_path
+
+    @staticmethod
+    def _sticky_file(scene_dir):
+        return scene_dir / "shot.deadline_render_settings.json"
+
+    def test_field_is_sticky_and_defaults_to_all_workers(self) -> None:
+        fields = {f.name: f for f in dataclasses.fields(RenderSubmitterUISettings)}
+        assert fields["host_requirements"].metadata.get("sticky") is True
+        assert RenderSubmitterUISettings().host_requirements is None
+
+    def test_save_then_load_round_trip(self, scene_dir) -> None:
+        settings = RenderSubmitterUISettings()
+        settings.host_requirements = self.HOST_REQUIREMENTS
+        settings.save_sticky_settings()
+
+        loaded = RenderSubmitterUISettings()
+        loaded.load_sticky_settings()
+
+        assert loaded.host_requirements == self.HOST_REQUIREMENTS
+
+    def test_saved_none_restores_default(self, scene_dir) -> None:
+        settings = RenderSubmitterUISettings()
+        settings.host_requirements = None
+        settings.save_sticky_settings()
+
+        loaded = RenderSubmitterUISettings()
+        loaded.host_requirements = {"attributes": []}
+        loaded.load_sticky_settings()
+
+        assert loaded.host_requirements is None
+
+    def test_update_sticky_settings_keeps_other_fields(self, scene_dir) -> None:
+        self._sticky_file(scene_dir).write_text(
+            json.dumps({"name": "Shot010", "input_filenames": ["C:/tex/a.png"], "priority": 70}),
+            encoding="utf8",
+        )
+        settings = RenderSubmitterUISettings()  # every other field at its default
+        settings.host_requirements = self.HOST_REQUIREMENTS
+
+        settings.update_sticky_settings(["host_requirements"])
+
+        written = json.loads(self._sticky_file(scene_dir).read_text(encoding="utf8"))
+        assert written == {
+            "name": "Shot010",
+            "input_filenames": ["C:/tex/a.png"],
+            "priority": 70,
+            "host_requirements": self.HOST_REQUIREMENTS,
+        }
+
+    def test_update_sticky_settings_creates_missing_file(self, scene_dir) -> None:
+        settings = RenderSubmitterUISettings()
+        settings.host_requirements = self.HOST_REQUIREMENTS
+
+        settings.update_sticky_settings(["host_requirements"])
+
+        written = json.loads(self._sticky_file(scene_dir).read_text(encoding="utf8"))
+        assert written == {"host_requirements": self.HOST_REQUIREMENTS}
+
+    def test_update_sticky_settings_replaces_unreadable_file(self, scene_dir) -> None:
+        self._sticky_file(scene_dir).write_text("not json {", encoding="utf8")
+        settings = RenderSubmitterUISettings()
+
+        settings.update_sticky_settings(["host_requirements"])
+
+        written = json.loads(self._sticky_file(scene_dir).read_text(encoding="utf8"))
+        assert written == {"host_requirements": None}
+
+    def test_update_sticky_settings_rejects_non_sticky_field(self, scene_dir) -> None:
+        with pytest.raises(ValueError, match="project_path"):
+            RenderSubmitterUISettings().update_sticky_settings(["project_path"])
+        assert not self._sticky_file(scene_dir).exists()

@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 import pymxs  # noqa
 from deadline.max_shared.utilities.max_utils import BatchRenderView
@@ -245,6 +245,11 @@ class RenderSubmitterUISettings:
     # Per-task render timeout in seconds. 0 means no timeout (preserves current behaviour).
     task_run_timeout_seconds: int = field(default=0, metadata={"sticky": True})
 
+    # Host requirements tab. None means "Run on all available worker hosts". Otherwise this is
+    # the OpenJD step "hostRequirements" dict the tab returned on the last submission or
+    # export, which deadline-cloud's HostRequirements.from_dict() turns back into tab values.
+    host_requirements: Optional[Dict[str, Any]] = field(default=None, metadata={"sticky": True})
+
     def load_sticky_settings(self) -> None:
         """
         Reads sticky settings from the sticky settings json file saved alongside the max scene
@@ -296,6 +301,43 @@ class RenderSubmitterUISettings:
                     if dataclasses.is_dataclass(value) and not isinstance(value, type):
                         value = dataclasses.asdict(value)
                     obj[field.name] = value
+            json.dump(obj, fh, indent=1)
+
+    def update_sticky_settings(self, field_names: Iterable[str]) -> None:
+        """
+        Writes only the named sticky fields to the sticky settings json file, keeping every
+        other value already stored there. Use this when the caller owns a few fields but not
+        the rest of the file, so a full save_sticky_settings() would reset those to defaults.
+
+        :param field_names: names of sticky fields to write
+        :raises ValueError: if a name is not a sticky field of this dataclass
+        """
+        sticky_names = {f.name for f in dataclasses.fields(self) if f.metadata.get("sticky")}
+        names = list(field_names)
+        unknown = [name for name in names if name not in sticky_names]
+        if unknown:
+            raise ValueError(f"Not sticky settings fields: {', '.join(unknown)}")
+
+        scene = rt.maxFilePath + rt.maxFileName
+        sticky_settings_filename = Path(scene).with_suffix(RENDER_SUBMITTER_SETTINGS_FILE_EXT)
+        obj: Dict[str, Any] = {}
+        if sticky_settings_filename.is_file():
+            try:
+                with open(sticky_settings_filename, encoding="utf8") as fh:
+                    existing = json.load(fh)
+                if isinstance(existing, dict):
+                    obj = existing
+            except (OSError, json.JSONDecodeError):
+                # An unreadable file is replaced, as save_sticky_settings() would replace it.
+                obj = {}
+
+        for name in names:
+            value = getattr(self, name)
+            if dataclasses.is_dataclass(value) and not isinstance(value, type):
+                value = dataclasses.asdict(value)
+            obj[name] = value
+
+        with open(sticky_settings_filename, "w", encoding="utf8") as fh:
             json.dump(obj, fh, indent=1)
 
     def validate_render_element_names(self) -> list[str]:

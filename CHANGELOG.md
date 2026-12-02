@@ -1,3 +1,7 @@
+## 0.4.4 (2026-12-02)
+
+### Bug Fixes
+* Artists who can reach a farm only through queue or fleet membership now see that farm in the submitter. Before this fix, their farm list was empty. The fix raises the minimum required version of `deadline` to 0.60.12. (`faafab2`)
 ## 0.4.3 (2026-10-27)
 
 ### Bug Fixes

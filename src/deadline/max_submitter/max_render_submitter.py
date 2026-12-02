@@ -45,6 +45,7 @@ from ui.scene_settings_tab import SceneSettingsWidget
 from ui.submit_dialog import SubmitMaxJobToDeadlineDialog
 from utilities import max_utils, submission_utils
 from deadline.max_shared.utilities.file_sequence_utils import expand_file_sequences
+from deadline.max_shared.utilities.tyflow_utils import get_tyflow_cache_files
 from deadline.max_shared.utilities.max_utils import (
     get_batch_render_views,
     get_max_version_year,
@@ -476,13 +477,17 @@ def show_job_bundle_submitter():
     render_settings.output_directories = output_directories
 
     # Fill in the auto-detected input files. 3ds Max reports one frame of each cache sequence
-    # (tyCache, VDB, ...), so add the sequence's other frames found next to it.
+    # (tyCache, VDB, ...), so add the sequence's other frames found next to it. When tyFlow is
+    # installed, the files its tyCache objects and modifiers load are added too, since Asset
+    # Tracking doesn't always list them.
     auto_detected_attachments = AssetReferences()
     relative_dir_base = rt.maxFilePath
-    input_files: set[str] = expand_file_sequences(
+    referenced_files = {
         abspath(normpath(join(relative_dir_base, path)))
         for path in max_utils.get_referenced_files()
-    )
+    }
+    referenced_files.update(get_tyflow_cache_files(relative_dir_base))
+    input_files: set[str] = expand_file_sequences(referenced_files)
     auto_detected_attachments.input_filenames = input_files
 
     attachments = AssetReferences(

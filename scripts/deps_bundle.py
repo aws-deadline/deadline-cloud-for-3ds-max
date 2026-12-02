@@ -10,12 +10,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-SUPPORTED_PYTHON_VERSIONS = ["3.9", "3.10", "3.11", "3.12"]
+SUPPORTED_PYTHON_VERSIONS = ["3.10", "3.11", "3.12"]
 SUPPORTED_PLATFORMS = ["win_amd64"]
 # Packages with compiled extension modules, fetched once per supported Python version so the
 # bundle carries a loadable artifact for each interpreter. Resolving these in the base
 # environment alone would ship only what the build host's interpreter produced. awscrt is
-# not uniformly abi3 (3.9 and 3.10 get version-specific artifacts, 3.11+ abi3), and pyyaml's
+# not uniformly abi3 (3.10 gets version-specific artifacts, 3.11+ abi3), and pyyaml's
 # `_yaml` is version-specific and fails soft -- it falls back to its pure-Python parser.
 NATIVE_DEPENDENCIES = ["xxhash", "psutil", "awscrt", "pyyaml"]
 

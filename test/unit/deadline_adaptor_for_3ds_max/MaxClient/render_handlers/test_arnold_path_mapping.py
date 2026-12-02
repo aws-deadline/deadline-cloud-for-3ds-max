@@ -151,10 +151,15 @@ class TestTyFlowCachesForEveryRenderer:
         handler = VrayHandler(gpu=False)
         handler.map_path = MagicMock(side_effect=lambda p: p)
         order: List[str] = []
+
+        def tyflow_step(*args, **kwargs) -> int:
+            order.append("tyflow")
+            return 0
+
         with (
             patch.object(handler, "_apply_vray_proxy_path_mapping", lambda: order.append("proxy")),
             patch.object(handler, "_apply_bitmap_path_mapping", lambda: order.append("bitmap")),
-            patch(_RETARGET_TYFLOW, side_effect=lambda *a, **k: order.append("tyflow") or 0),
+            patch(_RETARGET_TYFLOW, side_effect=tyflow_step),
         ):
             handler._apply_path_mapping()
 

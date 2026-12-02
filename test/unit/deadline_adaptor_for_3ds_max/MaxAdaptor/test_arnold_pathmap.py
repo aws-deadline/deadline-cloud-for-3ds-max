@@ -171,6 +171,16 @@ class TestSetupArnoldPathmapping:
         assert os.environ["ARNOLD_PATHMAP"] == "C:/studio/arnold_pathmap.json"
         assert adaptor._arnold_pathmap_dir is None
 
+    def test_skipped_rule_is_a_warning(self, caplog):
+        adaptor = _adaptor("Arnold", [_rule("C:\\", _SESSION)])
+
+        with caplog.at_level("WARNING", logger="deadline.max_adaptor.MaxAdaptor.adaptor"):
+            adaptor._setup_arnold_pathmapping()
+
+        (record,) = [r for r in caplog.records if "Not passing path mapping rule" in r.message]
+        assert record.levelname == "WARNING"
+        assert "won't be mapped" in record.message
+
     @pytest.mark.parametrize(
         "rules", [[], [_rule("C:\\", _SESSION)]], ids=["no_rules", "only_skipped_rules"]
     )
@@ -194,6 +204,9 @@ class TestSetupArnoldPathmapping:
             ("V_Ray_6_Hotfix_3", False),
             ("Default_Scanline_Renderer", False),
             ("Redshift_Renderer", False),
+            # render_handlers.get_render_handler picks ArnoldHandler only for "Arnold", so any
+            # other name gets no ARNOLD_PATHMAP either.
+            ("Arnold_7_x_x", False),
         ],
     )
     @patch("deadline.max_adaptor.MaxAdaptor.adaptor.LoggingSubprocess")

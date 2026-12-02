@@ -154,13 +154,18 @@ def _arnold_pathmap_rules(rules: Iterable[PathMappingRule]) -> tuple[dict[str, s
     start of the path and ends at a directory boundary, so ``C:/Projects`` doesn't match
     ``C:/ProjectsOld`` or a path that only contains it. Arnold replaces backslashes with forward
     slashes before it applies the pathmap, so both sides use forward slashes. A Windows drive
-    letter matches either case, as Windows does.
+    letter matches either case. The rest of the path is matched with its case as written in the
+    rule, unlike ``map_path``, which ignores case; files that 3ds Max lists are retargeted by
+    ``map_path`` before Arnold sees them, so this only matters for files Arnold opens itself.
+    Replacements are written as they are; destinations are session folders, which contain no
+    characters a regular expression replacement treats specially.
 
     A rule is left out when any rule's destination is under its source, for example source
     ``C:/`` and destination ``C:/ProgramData/Amazon/OpenJD/...``. The scene's paths are mapped
     once in 3ds Max before rendering, and paths from job parameters are mapped by Deadline Cloud,
     so Arnold sees paths that are already under a destination. Such a rule would match them
-    again and map them to a path that doesn't exist.
+    again and map them to a path that doesn't exist. The cost is that files only Arnold opens
+    (the files a ``.ass`` stand-in references, for example) aren't mapped under that source.
 
     :returns: (entries for the "windows" key of the pathmap file, descriptions of skipped rules)
     """
@@ -421,7 +426,8 @@ class MaxAdaptor(Adaptor[AdaptorConfiguration]):
         else:
             os.environ["PYTHONPATH"] = python_path_addition
 
-        if str(self.init_data.get("renderer", "")).startswith("Arnold"):
+        # The same test the render handlers use to pick ArnoldHandler.
+        if self.init_data.get("renderer") == "Arnold":
             self._setup_arnold_pathmapping()
 
         # PythonHost executes 3ds Max with scripts from cli
@@ -458,9 +464,11 @@ class MaxAdaptor(Adaptor[AdaptorConfiguration]):
 
         entries, skipped = _arnold_pathmap_rules(self.path_mapping_rules)
         for rule in skipped:
-            _logger.info(
+            _logger.warning(
                 f"Not passing path mapping rule {rule} to Arnold: its destination is under its "
-                "source, so Arnold would map paths that are already mapped"
+                "source, so Arnold would map paths that are already mapped. Files that only "
+                "Arnold opens under that source, such as the files .ass stand-ins reference, "
+                "won't be mapped."
             )
         if not entries:
             return

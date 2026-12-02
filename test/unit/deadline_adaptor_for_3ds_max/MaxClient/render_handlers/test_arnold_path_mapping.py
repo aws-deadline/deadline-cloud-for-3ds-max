@@ -57,6 +57,52 @@ def _outputs():
         yield outputs
 
 
+_RETARGET_TYFLOW = (
+    "deadline.max_adaptor.MaxClient.render_handlers.default_max_handler"
+    ".retarget_tyflow_cache_readers"
+)
+
+
+@patch(_RT)
+class TestRetargetTyFlowCacheReaders:
+    """After the Asset Tracking retarget, tyFlow's cache readers are repointed too (when tyFlow is
+    loaded), skipping the files the Asset Tracking retarget already mapped."""
+
+    def test_called_with_the_paths_already_mapped(self, mock_rt: MagicMock, capsys) -> None:
+        _scene(mock_rt, list(_MAPPING))
+        handler = _handler()
+
+        with patch(_RETARGET_TYFLOW, return_value=1) as mock_tyflow:
+            handler._retarget_scene_assets()
+
+        mock_tyflow.assert_called_once()
+        args, kwargs = mock_tyflow.call_args
+        assert args == (handler.map_path,)
+        assert kwargs["skip"] == set(_MAPPING.values())
+        assert kwargs["log"] == handler.log_to_console
+        assert "Retargeted 1 tyFlow cache reader(s)" in capsys.readouterr().out
+
+    def test_refused_retarget_is_not_skipped(self, mock_rt: MagicMock) -> None:
+        """A file 3ds Max refused to retarget is still at its original path, so the tyFlow step
+        may map it."""
+        _scene(mock_rt, list(_MAPPING), retarget_result=False)
+        handler = _handler()
+
+        with patch(_RETARGET_TYFLOW, return_value=0) as mock_tyflow:
+            handler._retarget_scene_assets()
+
+        assert mock_tyflow.call_args.kwargs["skip"] == set()
+
+    def test_not_called_without_map_path(self, mock_rt: MagicMock) -> None:
+        handler = DefaultMaxHandler()
+        handler.map_path = None
+
+        with patch(_RETARGET_TYFLOW) as mock_tyflow:
+            handler._retarget_scene_assets()
+
+        mock_tyflow.assert_not_called()
+
+
 @patch(_RT)
 class TestRetargetSceneAssets:
     def test_retargets_every_mapped_asset(self, mock_rt: MagicMock, capsys) -> None:

@@ -37,6 +37,32 @@ def get_max_version_year() -> int:
     return 2000 + math.ceil(version_major / 1000.0) - 2
 
 
+# Asset Tracking types for files 3ds Max writes rather than reads.
+OUTPUT_ASSET_TYPES = ("RenderOutput", "VideoPost")
+
+
+def is_output_asset(path: str) -> bool:
+    """
+    Return True if Asset Tracking registers ``path`` as a render output or Video Post output.
+
+    ``ATSOps.GetFiles`` lists outputs and inputs together, and one path can be registered as
+    both (the main render output is also a ``#Bitmap`` asset), so the check asks for each output
+    type directly. ``AssetManager.GetAssetId`` takes the file name and the asset type and
+    returns an empty string when the file has no asset of that type.
+
+    If Asset Tracking can't answer, the file is treated as an input: dropping a real input
+    from a job is worse than attaching an output path.
+    """
+    for asset_type in OUTPUT_ASSET_TYPES:
+        try:
+            if str(rt.AssetManager.GetAssetId(path, rt.name(asset_type))):
+                return True
+        except Exception as e:
+            _logger.debug(f"Could not read the Asset Tracking type of {path}: {e}")
+            return False
+    return False
+
+
 @dataclass
 class RenderElementInfo:
     """

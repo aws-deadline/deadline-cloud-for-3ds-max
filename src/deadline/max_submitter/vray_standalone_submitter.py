@@ -15,6 +15,7 @@ from deadline.client.dataclasses import SubmitterInfo
 from deadline.client.job_bundle._yaml import deadline_yaml_dump
 from deadline.client.job_bundle.submission import AssetReferences
 from deadline.client.ui.dialogs._types import JobBundlePurpose
+from deadline.max_shared.utilities.file_sequence_utils import expand_file_sequences
 from deadline.max_shared.utilities.max_utils import get_max_version_year
 from pymxs import runtime as rt
 from qtpy.QtCore import Qt  # type: ignore
@@ -518,13 +519,14 @@ def show_vray_standalone_submitter():
     output_directories: set[str] = {vrscene_settings.output_path}
     vrscene_settings.output_directories = list(output_directories)
 
-    # Fill in auto-detected input files
+    # Fill in auto-detected input files. 3ds Max reports one frame of each cache sequence
+    # (tyCache, VDB, ...), so add the sequence's other frames found next to it.
     auto_detected_attachments = AssetReferences()
     relative_dir_base = rt.maxFilePath
-    input_files: set[str] = {
+    input_files: set[str] = expand_file_sequences(
         os.path.abspath(os.path.normpath(os.path.join(relative_dir_base, path)))
         for path in max_utils.get_referenced_files()
-    }
+    )
     auto_detected_attachments.input_filenames = input_files
 
     attachments = AssetReferences(

@@ -55,7 +55,9 @@ def is_output_asset(path: str) -> bool:
     """
     for asset_type in OUTPUT_ASSET_TYPES:
         try:
-            if str(rt.AssetManager.GetAssetId(path, rt.name(asset_type))):
+            asset_id = rt.AssetManager.GetAssetId(path, rt.name(asset_type))
+            # pymxs turns MAXScript's undefined into None; only a real ID means "has this type".
+            if asset_id is not None and str(asset_id) not in ("", "undefined"):
                 return True
         except Exception as e:
             _logger.debug(f"Could not read the Asset Tracking type of {path}: {e}")

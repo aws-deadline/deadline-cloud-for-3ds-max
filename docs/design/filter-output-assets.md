@@ -21,7 +21,7 @@ Ask Asset Tracking whether each file is registered as a `#RenderOutput` or `#Vid
 
 `AssetManager.GetAssetId <filename> <assetType>` returns the ID of the file's asset of that type, or an empty string when the file has no asset of that type. One path can be registered as more than one type (the main render output is also a `#Bitmap` asset), so `is_output_asset()` in `max_shared/utilities/max_utils.py` asks about each output type separately instead of reading one type per file.
 
-An earlier version of this change called `getAssetId` with the file name only. In 3ds Max 2026 that call raises an error, the `except` clause kept the file, and render outputs were attached as inputs.
+`GetAssetId` needs both arguments: called with only the file name, it raises an error in 3ds Max 2026, and an `except` clause that keeps the file then lets every render output through. An ID of `""`, `"undefined"` or `None` (MAXScript's `undefined` as pymxs returns it) means the file has no asset of that type.
 
 ```python
 def get_referenced_files() -> list:

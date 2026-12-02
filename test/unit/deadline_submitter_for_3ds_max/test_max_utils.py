@@ -480,3 +480,13 @@ class TestIsOutputAsset:
         shared_rt.AssetManager.GetAssetId.side_effect = RuntimeError("Argument count error")
 
         assert is_output_asset("C:/tex/wood.png") is False
+
+    @pytest.mark.parametrize("no_asset", ["", None, "undefined"])
+    def test_no_asset_id_means_input(self, shared_rt, no_asset):
+        """3ds Max 2026 returns "" for a file without an asset of the type; None (MAXScript's
+        undefined, as pymxs returns it) must not count as an output either."""
+        from deadline.max_shared.utilities.max_utils import is_output_asset
+
+        shared_rt.AssetManager.GetAssetId.side_effect = lambda p, t: no_asset
+
+        assert is_output_asset("C:/tex/wood.png") is False

@@ -9,7 +9,8 @@ for test_3dsmax_submitter_fixes.py to check.
 The scene is built here rather than checked in, so the test runs on every 3ds Max version:
 - a plane with a bitmap texture,
 - an Arnold Volume reading frame 1 of a three-frame VDB sequence (when MAXtoA is installed),
-- a tyCache object reading one partition of a partitioned PRT sequence (when tyFlow is installed),
+- a tyCache object reading one partition of a partitioned PRT sequence, only when the test run
+  asks for the tyFlow test (DEADLINE_TEST_TYFLOW=1) and tyFlow is installed,
 - a render output path, which must not be attached as an input.
 Cache files only need to exist for these checks, so they are written as empty files.
 """
@@ -64,7 +65,9 @@ def _build_scene(work_dir: str, result: dict) -> str:
         volume = rt.Arnold_Volume_Object()
         volume.VDBFile = result["vdb_frames"][0]
 
-    result["tyflow"] = _class_loaded("GeometryClass", "tyCache")
+    result["tyflow"] = os.environ.get("DEADLINE_TEST_TYFLOW") == "1" and _class_loaded(
+        "GeometryClass", "tyCache"
+    )
     if result["tyflow"]:
         # File names as tyFlow's Particle Export operator writes a PRT sequence in two partitions.
         cache_dir = os.path.join(assets, "prt")

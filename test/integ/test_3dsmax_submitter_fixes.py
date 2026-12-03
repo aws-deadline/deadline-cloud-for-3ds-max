@@ -7,6 +7,9 @@ cache files and render outputs.
 One 3ds Max session (test_scripts/submitter_fixes_test/_test_max.py) builds a scene, exports a
 bundle through the submitter dialog's own callback and reopens the dialog. Each test checks one
 behavior in what that session recorded, so one 3ds Max start covers them all.
+
+The tyCache test needs tyFlow, a third-party plugin that CI machines don't have, so it is skipped
+unless DEADLINE_TEST_TYFLOW=1 is set. Developers with tyFlow installed set it to run the test.
 """
 
 import json
@@ -24,6 +27,9 @@ from .helpers.test_runners import run_command
 from .test_const import ASSET_REFERENCES, TEMPLATE
 
 _SCRIPT = Path(__file__).parent / "test_scripts" / "submitter_fixes_test" / "_test_max.py"
+
+# Read by the 3ds Max script too, through the environment it inherits.
+_RUN_TYFLOW_TESTS = os.environ.get("DEADLINE_TEST_TYFLOW") == "1"
 
 
 def _norm(path: str) -> str:
@@ -100,10 +106,12 @@ class TestSubmitterFixes:
         assert frames <= session["auto_detected"]
         assert frames <= session["bundle_inputs"]
 
+    @pytest.mark.skipif(
+        not _RUN_TYFLOW_TESTS, reason="needs tyFlow; set DEADLINE_TEST_TYFLOW=1 to run it"
+    )
     def test_tycache_files_are_attached(self, session: Dict[str, Any]) -> None:
         """Every partition and frame of the PRT sequence a tyCache object reads."""
-        if not session["tyflow"]:
-            pytest.skip("tyFlow isn't installed")
+        assert session["tyflow"], "DEADLINE_TEST_TYFLOW=1 is set, but 3ds Max didn't load tyFlow"
         files = {_norm(p) for p in session["prt_files"]}
         assert files <= session["auto_detected"]
         assert files <= session["bundle_inputs"]

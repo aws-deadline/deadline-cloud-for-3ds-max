@@ -211,6 +211,14 @@ $env:3DSMAX_EXECUTABLE = "3dsmaxbatch"
 & "C:\Program Files\Autodesk\3ds Max 2026\Python\python.exe" -m pytest test/integ -m adaptor -o addopts="" -v
 ```
 
+7. (Optional) The tyCache test in `test_3dsmax_submitter_fixes.py` needs the tyFlow plugin, which CI
+   machines don't have, so it is skipped by default. If tyFlow is installed, run it with:
+
+```powershell
+$env:DEADLINE_TEST_TYFLOW = "1"
+& "C:\Program Files\Autodesk\3ds Max 2026\Python\python.exe" -m pytest test/integ/test_3dsmax_submitter_fixes.py -o addopts="" -v
+```
+
 #### To run tests with hatch
 
 This method is not recommended. Hatch uses Python 3.12 for testing, which causes conflicts with 3dsmax. To use hatch's integ test environment, downgrade the environment to 3.x to match 3ds Max. For example for 3ds Max 2026, downgrade hatch's integration environment to 3.11.

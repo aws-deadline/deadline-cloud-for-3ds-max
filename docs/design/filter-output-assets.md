@@ -17,7 +17,11 @@ def get_referenced_files() -> list:
 
 ## Proposed Change (Minimal)
 
-Use `AssetManager.getAssetId()` and `AssetManager.getAsset()` to check each file's asset type and filter out `#RenderOutput` and `#VideoPost` types.
+Ask Asset Tracking whether each file is registered as a `#RenderOutput` or `#VideoPost` asset, and filter those files out.
+
+`AssetManager.GetAssetId <filename> <assetType>` returns the ID of the file's asset of that type, or an empty string when the file has no asset of that type. One path can be registered as more than one type (the main render output is also a `#Bitmap` asset), so `is_output_asset()` in `max_shared/utilities/max_utils.py` asks about each output type separately instead of reading one type per file.
+
+`GetAssetId` needs both arguments: called with only the file name, it raises an error in 3ds Max 2026, and an `except` clause that keeps the file then lets every render output through. An ID of `""`, `"undefined"` or `None` (MAXScript's `undefined` as pymxs returns it) means the file has no asset of that type.
 
 ```python
 def get_referenced_files() -> list:
@@ -39,15 +43,8 @@ def get_referenced_files() -> list:
     # Filter out output assets (RenderOutput, VideoPost)
     maps_in_scene = []
     for f in all_files:
-        try:
-            asset_id = rt.AssetManager.getAssetId(f)
-            asset_obj = rt.AssetManager.getAsset(asset_id)
-            asset_type = str(asset_obj.getType())
-            if asset_type in ("#RenderOutput", "#VideoPost"):
-                continue
-        except Exception:
-            # If we can't determine the asset type, include the file
-            pass
+        if is_output_asset(f):
+            continue
         maps_in_scene.append(str(f.replace("\\", "/")))
 
     # Check for nested files to make sure the path correctly gets converted when it's relative
@@ -78,10 +75,10 @@ def get_referenced_files() -> list:
 
 ## Key Changes
 
-1. Added filtering loop that checks each file's asset type via `AssetManager`
+1. Added filtering loop that checks each file with `is_output_asset()`, which asks `AssetManager.GetAssetId` for the `#RenderOutput` and `#VideoPost` types
 2. Skip files with type `#RenderOutput` or `#VideoPost`
 3. Added try/except in nested file handling to handle cases where a nested file was filtered out
-4. Wrapped asset type check in try/except to gracefully handle edge cases
+4. If Asset Tracking can't answer, `is_output_asset()` treats the file as an input
 
 ## Asset Types Reference
 

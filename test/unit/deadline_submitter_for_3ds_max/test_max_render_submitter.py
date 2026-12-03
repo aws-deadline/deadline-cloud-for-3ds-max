@@ -203,3 +203,76 @@ class TestCollectBatchRenderAttachments:
         result = _collect_batch_render_attachments(batch_views)
 
         assert result == sorted(result)
+
+
+class TestStickyHostRequirementsRestore:
+    """show_job_bundle_submitter restores the saved Host requirements tab (GitHub issue #319)."""
+
+    def test_none_opens_on_all_workers(self):
+        from deadline.max_submitter.max_render_submitter import _sticky_host_requirements
+
+        assert _sticky_host_requirements(None) is None
+
+    @pytest.mark.parametrize("value", ["attr.site", ["attr.site"], 3])
+    def test_non_dict_opens_on_all_workers(self, value):
+        from deadline.max_submitter.max_render_submitter import _sticky_host_requirements
+
+        assert _sticky_host_requirements(value) is None
+
+    def test_rebuilds_tab_values_with_deadline_cloud(self):
+        """The saved dict is what the Host requirements tab returned. deadline-cloud's
+        HostRequirements.from_dict must rebuild the same tab values from it: the dialog hands the
+        result to HostRequirementsWidget.set_requirements, whose get_requirements then emits the
+        same dict on the next submission (covered by deadline-cloud's widget round-trip tests)."""
+        from deadline.max_submitter.max_render_submitter import _sticky_host_requirements
+
+        saved = {
+            "attributes": [
+                {"name": "attr.worker.os.family", "anyOf": ["windows"]},
+                {"name": "attr.site", "anyOf": ["cloud"]},
+            ],
+            "amounts": [
+                {"name": "amount.worker.vcpu", "min": 8},
+                {"name": "amount.worker.memory", "min": 32768},
+                {"name": "amount.license", "max": 2},
+            ],
+        }
+
+        restored = _sticky_host_requirements(saved)
+
+        assert restored is not None
+        assert restored.os_requirements is not None
+        assert restored.os_requirements.operating_systems == ["windows"]
+        assert restored.hardware_requirements is not None
+        assert restored.hardware_requirements.cpu_min == 8
+        assert restored.hardware_requirements.memory_min == 32768  # MiB; the tab shows 32 GiB
+        assert restored.custom_requirements is not None
+        [attribute] = restored.custom_requirements.attributes
+        assert (attribute.name, attribute.option, attribute.values) == ("site", "anyOf", ["cloud"])
+        [amount] = restored.custom_requirements.amounts
+        assert (amount.name, amount.max) == ("license", 2)
+
+    def test_empty_dict_restores_custom_choice(self):
+        """An empty dict means "meet the following requirements" with no fields filled in. It is
+        restored (a HostRequirements instance, which selects that radio button) rather than
+        collapsed to the "all workers" default."""
+        from deadline.max_submitter.max_render_submitter import _sticky_host_requirements
+
+        restored = _sticky_host_requirements({})
+
+        assert restored is not None
+        assert restored.os_requirements is None
+        assert restored.hardware_requirements is None
+        assert restored.custom_requirements is None
+
+    def test_unparseable_value_opens_on_all_workers(self):
+        from deadline.max_submitter.max_render_submitter import _sticky_host_requirements
+
+        # An attribute with no name fails deadline-cloud's validation.
+        assert _sticky_host_requirements({"attributes": [{"name": "attr.", "anyOf": []}]}) is None
+
+    def test_dialog_receives_sticky_host_requirements(self, show_job_bundle_submitter_source):
+        assert (
+            "host_requirements=_sticky_host_requirements(render_settings.host_requirements)"
+            in show_job_bundle_submitter_source
+        )

@@ -65,6 +65,21 @@ class ArnoldHandler(DefaultMaxHandler):
         if not current_renderer.startswith("Arnold"):
             rt.renderers.current = rt.Arnold()
 
+    def _apply_path_mapping(self) -> None:
+        """
+        Point the scene's file references at the files job attachments downloaded.
+
+        Arnold jobs need this for files that 3ds Max plugins load themselves rather than
+        Arnold, such as tyCache particle caches: the adaptor's ``ARNOLD_PATHMAP`` file (written
+        by ``MaxAdaptor`` before 3ds Max starts) only reaches paths that Arnold opens. Every file
+        Asset Tracking lists is retargeted, so VDB volumes and bitmaps are pointed at the
+        downloaded copies here too; ``MaxAdaptor`` leaves out of ``ARNOLD_PATHMAP`` any rule that
+        could map one of these already-mapped paths a second time.
+        """
+        if self.map_path is None:
+            return
+        self._retarget_scene_assets()
+
     @staticmethod
     def _normalize_mxs_str(value: Any) -> str:
         """
@@ -93,6 +108,26 @@ class ArnoldHandler(DefaultMaxHandler):
         except Exception as exc:
             self.log_to_console(f"Warning: could not access Arnold AOV_Manager: {exc}")
             return None
+
+    def _disable_render_view(self) -> None:
+        """
+        Render without the Arnold RenderView window.
+
+        While the renderer's ``use_render_view`` is on (the MAXtoA default), MAXtoA renders into
+        the Arnold RenderView, an OpenGL Qt window. A worker runs 3ds Max without an interactive
+        desktop (Windows session 0), where that window cannot be created: with 3ds Max 2026 and
+        MAXtoA 5.8, 3ds Max crashes with an access violation in Qt6Gui.dll as the render starts.
+        Nobody sees the window on a worker, and the frame is still written to the output file
+        without it, so it is turned off before every frame. The adaptor never saves the scene,
+        so the artist's own copy keeps its setting.
+        """
+        try:
+            renderer = rt.renderers.current
+            if renderer.use_render_view:
+                renderer.use_render_view = False
+                self.log_to_console("Turned off the Arnold RenderView for this render")
+        except Exception as exc:
+            self.log_to_console(f"Warning: could not turn off the Arnold RenderView: {exc}")
 
     def _configure_renderer_output(
         self, output_name: str, output_dir: str, output_format: str
@@ -140,7 +175,12 @@ class ArnoldHandler(DefaultMaxHandler):
         main render output. (``VrayHandler``, by contrast, returns ``True`` in
         raw-output modes because V-Ray writes the beauty pass into its own
         multichannel container file and the framework must not write it again.)
+
+        Before any of that, the Arnold RenderView is turned off
+        (``_disable_render_view``), since this hook runs right before every
+        frame is rendered.
         """
+        self._disable_render_view()
         aov_mgr = self._get_aov_manager()
         if aov_mgr is None:
             return False

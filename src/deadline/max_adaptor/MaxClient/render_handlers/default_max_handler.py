@@ -7,6 +7,7 @@ Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 from __future__ import annotations
 
 import logging
+import ntpath
 import os
 import sys
 from pathlib import Path
@@ -22,12 +23,25 @@ from deadline.max_shared.utilities.max_utils import (
     _configure_render_element_outputs_filename,
     _set_vray_property,
     get_render_elements,
+    is_output_asset,
 )
 
 if TYPE_CHECKING:
     from deadline.max_adaptor.MaxClient.render_element_manager import RenderElementManager
 
 logger = logging.getLogger(__name__)
+
+# Retargets one asset across the whole scene, the way "Set Path" in the Asset Tracking dialog does.
+# RetargetAssets takes the owner whose references it walks; the Scene reference target is the root
+# of everything in the scene. Defined once per session by _retarget_scene_assets and called with
+# the old and new paths as arguments, so no path is ever pasted into MAXScript source.
+_RETARGET_ASSET_MXS = """
+fn DeadlineCloud_RetargetAsset oldPath newPath = (
+    local sceneRoot = (for r in (refs.dependents rootNode) where (classOf r == Scene) collect r)[1]
+    if sceneRoot == undefined then false
+    else ATSOps.RetargetAssets sceneRoot oldPath newPath CreateOutputFolder:false
+)
+"""
 
 # Re-assign sys stdout and stderr to print in the console instead of the Max Listener
 sys.stdout = sys.__stdout__
@@ -557,6 +571,75 @@ class DefaultMaxHandler:
         Override in subclasses to handle renderer-specific assets.
         """
         pass  # Base implementation does nothing
+
+    def _retarget_scene_assets(self) -> None:
+        """
+        Path-map every file that 3ds Max's Asset Tracking System lists for the scene.
+
+        The submitter attaches the files Asset Tracking reports (``ATSOps.GetFiles``), so
+        retargeting the same list through ``map_path`` points the scene at the files that job
+        attachments downloaded, whichever plugin owns them: bitmaps, tyCache and other simulation
+        caches, VDB volumes, proxies. Each file is retargeted with ``ATSOps.RetargetAssets``, the
+        call behind "Set Path" in the Asset Tracking dialog, so each plugin updates its own path
+        the way it does when an artist repaths it by hand.
+
+        The scene file itself and render outputs (``#RenderOutput``, ``#VideoPost``) are skipped:
+        the scene is already open from its mapped path, and the adaptor sets output paths for each
+        frame. Failures are logged and skipped so one bad asset can't stop the render.
+
+        Not called by the base handler. A renderer handler opts in from ``_apply_path_mapping``.
+        """
+        if self.map_path is None:
+            return
+
+        try:
+            rt.ATSOps.Refresh()
+            # ATSOps.GetFiles returns (count, [paths]) through its by-reference argument.
+            files = list(list(rt.ATSOps.GetFiles(pymxs.byref(None)))[1] or [])
+        except Exception as e:
+            self.log_to_console(f"Warning: could not list scene assets for path mapping: {e}")
+            return
+
+        try:
+            rt.execute(_RETARGET_ASSET_MXS)
+        except Exception as e:
+            self.log_to_console(f"Warning: could not define the asset retarget function: {e}")
+            return
+
+        # 3ds Max runs on Windows only, so compare paths with Windows rules (ntpath) on any host.
+        scene_file = ntpath.normcase(ntpath.normpath(f"{rt.maxFilePath}{rt.maxFileName}"))
+        mapped_count = 0
+        for file in files:
+            original_path = str(file)
+            if not original_path or original_path.lower() == "undefined":
+                continue
+            if ntpath.normcase(ntpath.normpath(original_path)) == scene_file:
+                continue
+            if is_output_asset(original_path):
+                continue
+
+            try:
+                mapped_path = self.map_path(original_path)
+            except Exception as e:
+                self.log_to_console(f"Warning: path mapping failed for '{original_path}': {e}")
+                continue
+            if mapped_path == original_path:
+                continue
+
+            try:
+                retargeted = rt.DeadlineCloud_RetargetAsset(original_path, mapped_path)
+            except Exception as e:
+                self.log_to_console(f"Warning: failed to retarget asset '{original_path}': {e}")
+                continue
+            if retargeted:
+                mapped_count += 1
+                self.log_to_console(f"Retargeted asset: {original_path} -> {mapped_path}")
+            else:
+                self.log_to_console(
+                    f"Warning: 3ds Max did not retarget asset '{original_path}' to '{mapped_path}'"
+                )
+
+        self.log_to_console(f"Asset path mapping complete: {mapped_count} assets retargeted")
 
     def log_to_console(self, message: str) -> None:
         """

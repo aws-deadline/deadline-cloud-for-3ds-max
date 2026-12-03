@@ -33,25 +33,25 @@ class TestGetReferencedFilesFiltering:
 
     @pytest.fixture
     def mock_asset_manager(self, mock_rt):
-        """Setup AssetManager mock with configurable asset types."""
+        """Setup AssetManager mock with configurable asset types.
 
-        def create_asset(asset_type: str) -> MagicMock:
-            asset = MagicMock()
-            asset.getType.return_value = asset_type
-            return asset
+        Models 3ds Max 2026's ``AssetManager.GetAssetId <filename> <assetType>``, which returns
+        the asset's id, or "" when the file has no asset of that type. A file not in asset_map
+        is a #Bitmap.
+        """
+
+        def create_asset(asset_type: str) -> str:
+            return asset_type.lstrip("#")
 
         asset_map: dict[str, Any] = {}
 
-        def get_asset_id(path):
-            return path
+        def get_asset_id(path, asset_type):
+            return f"{{id-{path}}}" if asset_map.get(path, "Bitmap") == str(asset_type) else ""
 
-        def get_asset(asset_id):
-            return asset_map.get(asset_id, create_asset("#Bitmap"))
-
-        mock_rt.AssetManager.getAssetId = get_asset_id
-        mock_rt.AssetManager.getAsset = get_asset
-
-        return asset_map, create_asset
+        with patch("deadline.max_shared.utilities.max_utils.rt") as shared_rt:
+            shared_rt.name = str
+            shared_rt.AssetManager.GetAssetId.side_effect = get_asset_id
+            yield asset_map, create_asset
 
     def test_excludes_render_output_assets(self, mock_pymxs, mock_rt, mock_asset_manager):
         """Verify that #RenderOutput type assets are excluded."""
@@ -145,12 +145,12 @@ class TestGetReferencedFilesFiltering:
         files = ["C:\\textures\\diffuse.jpg"]
         mock_rt.ATSOps.GetFiles.return_value = (1, files)
 
-        # Make AssetManager raise an exception
-        mock_rt.AssetManager.getAssetId.side_effect = Exception("Asset not found")
-
         from deadline.max_submitter.utilities.max_utils import get_referenced_files
 
-        result = get_referenced_files()
+        # Make AssetManager raise an exception
+        with patch("deadline.max_shared.utilities.max_utils.rt") as shared_rt:
+            shared_rt.AssetManager.GetAssetId.side_effect = Exception("Asset not found")
+            result = get_referenced_files()
 
         # File should still be included (fail-open behavior)
         assert "C:/textures/diffuse.jpg" in result
@@ -438,3 +438,55 @@ class TestExtractSettingsFromPreset:
         assert result["frame_range"] is None
         assert result["width"] == 1920
         assert result["height"] == 1080
+
+
+class TestIsOutputAsset:
+    """is_output_asset uses the two-argument GetAssetId that 3ds Max 2026 provides. The
+    one-argument form it replaces raised "GetAssetId wanted 2, got 1" on every call, so render
+    outputs were attached to jobs as inputs."""
+
+    @pytest.fixture
+    def shared_rt(self):
+        with patch("deadline.max_shared.utilities.max_utils.rt") as rt:
+            rt.name = lambda n: f"#{n}"
+            yield rt
+
+    def test_render_output_registered_as_bitmap_too(self, shared_rt):
+        from deadline.max_shared.utilities.max_utils import is_output_asset
+
+        # The main render output is both a #RenderOutput and a #Bitmap asset.
+        ids = {
+            ("C:/out/beauty.exr", "#RenderOutput"): "{A}",
+            ("C:/out/beauty.exr", "#Bitmap"): "{B}",
+        }
+        shared_rt.AssetManager.GetAssetId.side_effect = lambda p, t: ids.get((p, t), "")
+
+        assert is_output_asset("C:/out/beauty.exr") is True
+        assert is_output_asset("C:/tex/wood.png") is False
+        shared_rt.AssetManager.GetAssetId.assert_any_call("C:/out/beauty.exr", "#RenderOutput")
+
+    def test_video_post_output(self, shared_rt):
+        from deadline.max_shared.utilities.max_utils import is_output_asset
+
+        shared_rt.AssetManager.GetAssetId.side_effect = lambda p, t: (
+            "{V}" if t == "#VideoPost" else ""
+        )
+
+        assert is_output_asset("C:/vp/out.avi") is True
+
+    def test_error_means_input(self, shared_rt):
+        from deadline.max_shared.utilities.max_utils import is_output_asset
+
+        shared_rt.AssetManager.GetAssetId.side_effect = RuntimeError("Argument count error")
+
+        assert is_output_asset("C:/tex/wood.png") is False
+
+    @pytest.mark.parametrize("no_asset", ["", None, "undefined"])
+    def test_no_asset_id_means_input(self, shared_rt, no_asset):
+        """3ds Max 2026 returns "" for a file without an asset of the type; None (MAXScript's
+        undefined, as pymxs returns it) must not count as an output either."""
+        from deadline.max_shared.utilities.max_utils import is_output_asset
+
+        shared_rt.AssetManager.GetAssetId.side_effect = lambda p, t: no_asset
+
+        assert is_output_asset("C:/tex/wood.png") is False

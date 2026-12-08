@@ -98,6 +98,9 @@ def expand_file_sequences(paths: Iterable[str]) -> Set[str]:
     """
     result: Set[str] = set(paths)
     listings: Dict[str, Optional[List[str]]] = {}
+    # A sequence is scanned once, however many of its frames are in ``paths``: the first frame's
+    # scan finds all the others. The frame pattern doesn't depend on the frame number.
+    scanned: Set[Tuple[str, str]] = set()
     added = 0
 
     for path in sorted(result):
@@ -106,6 +109,9 @@ def expand_file_sequences(paths: Iterable[str]) -> Set[str]:
         if patterns is None or not directory:
             continue
         frames, sidecars = patterns
+        if (directory, frames.pattern) in scanned:
+            continue
+        scanned.add((directory, frames.pattern))
 
         if directory not in listings:
             try:

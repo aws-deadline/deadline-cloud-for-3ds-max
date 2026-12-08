@@ -6,9 +6,12 @@ Tests for deadline.max_shared.utilities.file_sequence_utils
 
 import os
 from pathlib import Path
+from typing import List
+from unittest.mock import patch
 
 import pytest
 
+from deadline.max_shared.utilities import file_sequence_utils
 from deadline.max_shared.utilities.file_sequence_utils import expand_file_sequences
 
 
@@ -149,6 +152,39 @@ class TestExpandFileSequences:
             "b__tyMesh.tyc",
             "wood.png",
         }
+
+    def test_each_sequence_is_scanned_once(self, tmp_path):
+        """A plugin that reports every frame of a cache must not make each frame rescan the
+        folder: that costs frames x folder entries pattern matches."""
+        names = [f"smoke_{frame:04d}.vdb" for frame in range(1, 6)]
+        _touch(tmp_path, *names, "other_0001.vdb")
+        real_sequence_pattern = file_sequence_utils._sequence_pattern
+        scans: List[str] = []
+
+        class _CountingPattern:
+            def __init__(self, pattern, filename):
+                self.pattern = pattern.pattern
+                self._pattern = pattern
+                self._filename = filename
+
+            def match(self, entry):
+                scans.append(self._filename)
+                return self._pattern.match(entry)
+
+        def counting_sequence_pattern(filename):
+            patterns = real_sequence_pattern(filename)
+            if patterns is None:
+                return None
+            frames, sidecars = patterns
+            return _CountingPattern(frames, filename), sidecars
+
+        with patch.object(file_sequence_utils, "_sequence_pattern", counting_sequence_pattern):
+            result = expand_file_sequences([str(tmp_path / name) for name in names])
+
+        assert _names(result) == set(names)
+        # One scan of the folder, by the first frame in sorted order. It matches the 5 entries
+        # other than its own file.
+        assert scans == ["smoke_0001.vdb"] * 5
 
     def test_empty_input(self):
         assert expand_file_sequences([]) == set()

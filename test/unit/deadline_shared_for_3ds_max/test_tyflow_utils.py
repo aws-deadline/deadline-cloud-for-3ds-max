@@ -206,6 +206,16 @@ class TestCacheFiles:
             "cache_[A8MMDR].tycm",
         }
 
+    def test_instanced_modifier_caches_without_the_base_file(self, tmp_path: Path) -> None:
+        """An instanced modifier can write only the per-object files. They must still be
+        attached when the file named in the modifier doesn't exist."""
+        _touch(tmp_path, "cache [P1TV39].tycm", "cache_[A8MMDR].tycm", "cache2.tycm")
+        fake = _runtime(modifiers=[str(tmp_path / "cache.tycm")])
+        with patch.object(tyflow_utils, "rt", fake):
+            found = tyflow_utils.get_tyflow_cache_files(str(tmp_path))
+
+        assert {Path(p).name for p in found} == {"cache [P1TV39].tycm", "cache_[A8MMDR].tycm"}
+
     def test_modifier_with_cache_in_max_file_is_skipped(self, tmp_path: Path) -> None:
         """mode 0 keeps the cache in the .max file, so filename isn't read."""
         _touch(tmp_path, "cache.tycm")

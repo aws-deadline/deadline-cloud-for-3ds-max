@@ -170,7 +170,9 @@ def get_tyflow_cache_files(base_dir: str) -> Set[str]:
     Relative paths are resolved against ``base_dir`` (the scene's folder). Each reader's file is
     returned with the partitions or per-object files tyFlow loads with it. Pass the result through
     ``expand_file_sequences`` to add the other frames of each sequence. A tyCache modifier that
-    keeps its cache in the .max file, and a file that doesn't exist, are left out.
+    keeps its cache in the .max file is left out. A file that doesn't exist is left out too, but
+    the partitions or per-object files found with it are still returned: an instanced tyCache
+    modifier can write only ``cache [P1TV39].tycm``-style files and no ``cache.tycm``.
     """
     files: Set[str] = set()
     for superclass, reader in _reader_instances():
@@ -180,11 +182,13 @@ def get_tyflow_cache_files(base_dir: str) -> Set[str]:
         if not value:
             continue
         path = os.path.abspath(os.path.normpath(os.path.join(base_dir, value)))
-        if not os.path.isfile(path):
+        companions = _companion_files(path)
+        if os.path.isfile(path):
+            files.add(path)
+        elif not companions:
             _logger.debug(f"Skipping the missing tyFlow cache file {path}")
             continue
-        files.add(path)
-        files.update(_companion_files(path))
+        files.update(companions)
     if files:
         _logger.info(f"Found {len(files)} tyFlow cache file(s) referenced by the scene")
     return files

@@ -312,13 +312,15 @@ def _sticky_host_requirements(value: Any) -> Optional[HostRequirements]:
     means the artist chose "Run on worker hosts that meet the following requirements" and left
     every field empty, so it is restored as that choice rather than dropped. A dict that
     deadline-cloud can't parse (for example a hand-edited sticky file) falls back to the default
-    with a warning instead of keeping the submitter from opening.
+    with a warning instead of keeping the submitter from opening. Any exception counts as "can't
+    parse", because this only restores a convenience setting and the call runs while the dialog
+    is being built.
     """
     if not isinstance(value, dict):
         return None
     try:
         return HostRequirements.from_dict(value)
-    except (TypeError, ValueError, AttributeError) as e:
+    except Exception as e:
         _logger.warning(f"Ignoring the saved host requirements {value!r}: {e}")
         return None
 

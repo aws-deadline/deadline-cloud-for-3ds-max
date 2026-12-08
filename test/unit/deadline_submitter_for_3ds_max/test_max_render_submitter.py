@@ -271,6 +271,16 @@ class TestStickyHostRequirementsRestore:
         # An attribute with no name fails deadline-cloud's validation.
         assert _sticky_host_requirements({"attributes": [{"name": "attr.", "anyOf": []}]}) is None
 
+    @pytest.mark.parametrize("error", [KeyError("name"), RuntimeError("new format")])
+    def test_any_parse_error_opens_on_all_workers(self, error):
+        """Errors other than the ones today's from_dict raises, such as a KeyError from a
+        hand-edited entry or a change in a later deadline-cloud release, also fall back instead
+        of escaping into the dialog construction and keeping the submitter from opening."""
+        from deadline.max_submitter import max_render_submitter
+
+        with patch.object(max_render_submitter.HostRequirements, "from_dict", side_effect=error):
+            assert max_render_submitter._sticky_host_requirements({"attributes": []}) is None
+
     def test_dialog_receives_sticky_host_requirements(self, show_job_bundle_submitter_source):
         assert (
             "host_requirements=_sticky_host_requirements(render_settings.host_requirements)"

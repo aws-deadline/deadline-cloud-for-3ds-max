@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from data_const import TEMP_BACKUP_FILENAME
+from deadline.max_shared.utilities.max_utils import is_output_asset
 from utilities import submission_utils
 
 import pymxs  # separate import to initialize
@@ -38,15 +39,8 @@ def get_referenced_files() -> list:
     # Filter out output assets (RenderOutput, VideoPost)
     maps_in_scene = []
     for f in all_files:
-        try:
-            asset_id = rt.AssetManager.getAssetId(f)
-            asset_obj = rt.AssetManager.getAsset(asset_id)
-            asset_type = str(asset_obj.getType())
-            if asset_type in ("#RenderOutput", "#VideoPost"):
-                continue
-        except Exception:
-            # If we can't determine the asset type, include the file
-            pass
+        if is_output_asset(f):
+            continue
         maps_in_scene.append(str(f.replace("\\", "/")))
 
     # Check for nested files to make sure the path correctly gets converted when it's relative

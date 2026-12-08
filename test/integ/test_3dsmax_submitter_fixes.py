@@ -14,7 +14,6 @@ unless DEADLINE_TEST_TYFLOW=1 is set. Developers with tyFlow installed set it to
 
 import json
 import os
-import sys
 from pathlib import Path
 from typing import Any, Dict
 
@@ -39,30 +38,30 @@ def _norm(path: str) -> str:
 @pytest.fixture(scope="module")
 def session(setup_max_executable, tmp_path_factory) -> Dict[str, Any]:
     """Runs the submitter script in 3ds Max once and returns what it recorded."""
-    # The submitter modules import each other by bare name, as they do inside 3ds Max.
-    submitter_path = str(Path(__file__).resolve().parents[2] / "src" / "deadline" / "max_submitter")
-    entries = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
-    if submitter_path not in entries:
-        os.environ["PYTHONPATH"] = os.pathsep.join(entries + [submitter_path])
-    if submitter_path not in sys.path:
-        sys.path.append(submitter_path)
-
     work_dir = tmp_path_factory.mktemp("submitter_fixes")
     result_file = work_dir / "result.json"
-    # -mxsString values are read as MAXScript string literals, so a backslash path can lose
-    # characters ("\\result.json" starts with the escape "\\r"). Forward slashes avoid that.
-    run_command(
-        [
-            MaxExecutableHandler().max_executable.full_path,
-            str(_SCRIPT),
-            "-mxsString",
-            f"work_dir:{work_dir.as_posix()}",
-            "-mxsString",
-            f"result_file:{result_file.as_posix()}",
-            "-v",
-            "5",
-        ]
-    )
+    # The submitter modules import each other by bare name, as they do inside 3ds Max, so 3ds Max
+    # gets their folder on PYTHONPATH. The change is undone after the run, so later tests in this
+    # pytest process don't inherit it.
+    submitter_path = str(Path(__file__).resolve().parents[2] / "src" / "deadline" / "max_submitter")
+    entries = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        if submitter_path not in entries:
+            monkeypatch.setenv("PYTHONPATH", os.pathsep.join(entries + [submitter_path]))
+        # -mxsString values are read as MAXScript string literals, so a backslash path can lose
+        # characters ("\\result.json" starts with the escape "\\r"). Forward slashes avoid that.
+        run_command(
+            [
+                MaxExecutableHandler().max_executable.full_path,
+                str(_SCRIPT),
+                "-mxsString",
+                f"work_dir:{work_dir.as_posix()}",
+                "-mxsString",
+                f"result_file:{result_file.as_posix()}",
+                "-v",
+                "5",
+            ]
+        )
     assert result_file.exists(), "the 3ds Max script didn't write its result"
     result = json.loads(result_file.read_text(encoding="utf8"))
     assert "error" not in result, result["error"]

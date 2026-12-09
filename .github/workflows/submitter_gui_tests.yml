@@ -47,6 +47,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          lfs: true
           ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
 
       - name: Check runner onboarding
@@ -67,6 +68,12 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
+
+      - name: Validate scene fixture
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; scene = Path('test/integ/test_scripts/minimal_test/scene/test.max'); assert not scene.read_bytes().startswith(b'version https://git-lfs.github.com/spec/v1'), 'Scene is a Git LFS pointer; enable LFS checkout'"
+          exit $LASTEXITCODE
 
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3

@@ -81,7 +81,7 @@ pre-install-commands = [
 
 [envs.integ-gui.scripts]
 # One interactive desktop: disable the default coverage and xdist options.
-test = 'pytest -o addopts="" -p no:cacheprovider {args:test/integ_gui} -vv'
+test = 'pytest -o addopts="" -p no:cacheprovider test/integ_gui {args} -vv'
 
 [envs.release.scripts]
 deps = "pip install -r requirements-release.txt"

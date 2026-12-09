@@ -40,6 +40,22 @@ hatch run fmt
 hatch run all:test
 ```
 
+### Dependency bundle smoke test
+
+The Dependency bundle smoke test PR workflow runs the real installer dependency
+bundler on Windows, then checks imports from its extracted zip on Python 3.10,
+3.11, and 3.12. It catches dependency conflicts, missing Windows wheels, and
+unloadable native extensions before release. It requires no 3ds Max installation,
+AWS credentials, or installer license.
+
+The workflow calls the shared
+[`reusable_dependency_bundle_smoke.yml`](https://github.com/aws-deadline/.github/blob/mainline/.github/workflows/reusable_dependency_bundle_smoke.yml).
+Keep its Python versions aligned with `SUPPORTED_PYTHON_VERSIONS` in
+`scripts/deps_bundle.py`. To build the same zip locally, run
+`python scripts/deps_bundle.py` from the repository root in a Python 3.13
+environment with `pip` installed. Import validation requires Windows because
+the zip contains `win_amd64` wheels.
+
 ## Submitter Development Workflow
 
 WARNING: This workflow installs additional Python packages into your 3ds Max's python distribution.

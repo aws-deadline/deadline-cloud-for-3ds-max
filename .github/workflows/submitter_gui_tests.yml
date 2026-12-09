@@ -73,6 +73,24 @@ jobs:
         with:
           version: "0.13.4"
 
+      - name: Set up Session Manager plugin
+        shell: pwsh
+        run: |
+          $ssmBin = "$env:ProgramFiles\Amazon\SessionManagerPlugin\bin\session-manager-plugin.exe"
+          if (-not (Test-Path $ssmBin)) {
+            $ssmInstaller = Join-Path $env:RUNNER_TEMP "ssm-plugin.exe"
+            Invoke-WebRequest "https://s3.amazonaws.com/session-manager-downloads/plugin/1.2.835.0/windows/SessionManagerPluginSetup.exe" -OutFile $ssmInstaller
+            if ((Get-FileHash $ssmInstaller -Algorithm SHA256).Hash.ToLower() -ne "3412f55e21632977e5a28c37938e706388f76fc769a016eaeec0cace0926c4e1") {
+              throw "Session Manager installer checksum mismatch"
+            }
+            $installer = Start-Process $ssmInstaller -ArgumentList "/install", "/quiet", "/norestart" -Wait -PassThru
+            if ($installer.ExitCode -notin @(0, 3010)) { throw "Session Manager installation failed: $($installer.ExitCode)" }
+          }
+          if (-not (Test-Path $ssmBin)) { throw "Session Manager executable not found" }
+          & $ssmBin --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:ProgramFiles\Amazon\SessionManagerPlugin\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+
       - name: Install build tools
         shell: pwsh
         run: |
@@ -119,14 +137,6 @@ jobs:
           LICENSE_ROLE_ARN: ${{ secrets.LICENSE_ROLE_ARN }}
           BASTION_INSTANCE_TAG: ${{ secrets.BASTION_INSTANCE_TAG }}
         run: |
-          $ssmInstaller = Join-Path $env:RUNNER_TEMP "ssm-plugin.exe"
-          Invoke-WebRequest "https://s3.amazonaws.com/session-manager-downloads/plugin/1.2.835.0/windows/SessionManagerPluginSetup.exe" -OutFile $ssmInstaller
-          if ((Get-FileHash $ssmInstaller -Algorithm SHA256).Hash.ToLower() -ne "3412f55e21632977e5a28c37938e706388f76fc769a016eaeec0cace0926c4e1") {
-            throw "Session Manager installer checksum mismatch"
-          }
-          $installer = Start-Process $ssmInstaller -ArgumentList "/quiet" -Wait -PassThru
-          if ($installer.ExitCode -ne 0) { throw "Session Manager installation failed" }
-          $env:PATH = "$env:ProgramFiles\Amazon\SessionManagerPlugin\bin;$env:PATH"
           aws configure set profile.license.role_arn $env:LICENSE_ROLE_ARN
           aws configure set profile.license.credential_source Environment
           aws configure set profile.license.region $env:AWS_REGION

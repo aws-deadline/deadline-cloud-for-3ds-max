@@ -1,0 +1,7 @@
+# The shared mock runs in a separate process so UIA waits cannot block HTTP responses.
+deadline-cloud-test-fixtures >= 0.18.26, < 0.19
+# 0.15 changes Windows application discovery; keep the version used by the DCC suites.
+xa11y == 0.14.*
+pytest == 9.*
+pyyaml == 6.*
+botocore >= 1.37.5

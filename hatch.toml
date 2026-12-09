@@ -71,6 +71,18 @@ test = "pytest --no-cov {args:test/integ} -vvv --numprocesses=1 --color=no"
 [envs.release]
 detached = true
 
+# Max 2025 and 2026 embed Python 3.11. Keep the external test interpreter
+# compatible with the native dependencies imported inside Max.
+[envs.integ-gui]
+python = "3.11"
+pre-install-commands = [
+  "\"{env:HATCH_UV}\" pip install -r requirements-integ-gui-testing.txt",
+]
+
+[envs.integ-gui.scripts]
+# One interactive desktop: disable the default coverage and xdist options.
+test = 'pytest -o addopts="" -p no:cacheprovider {args:test/integ_gui} -vv'
+
 [envs.release.scripts]
 deps = "pip install -r requirements-release.txt"
 bump = "semantic-release -v --strict version --no-push --no-commit --no-tag --skip-build {args}"

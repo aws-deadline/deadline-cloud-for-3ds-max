@@ -11,6 +11,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import boto3
@@ -103,7 +104,8 @@ def _install_3dsmax(version):
         return
 
     print(f"Installing 3ds Max {version}...")
-    max_setup_dir = Path("C:/3dsmax_setup")
+    # GitHub-hosted Windows runners have more space on the temporary drive.
+    max_setup_dir = Path(os.environ.get("MAX_SETUP_WORK_DIR", "C:/3dsmax_setup"))
     max_setup_dir.mkdir(parents=True, exist_ok=True)
 
     max_zip = max_setup_dir / f"3dsMax{version}.zip"
@@ -111,13 +113,9 @@ def _install_3dsmax(version):
     verify_checksum(max_zip, MAX_CHECKSUMS[version]["windows"])
 
     print("Extracting 3ds Max installer...")
-    run(
-        [
-            "powershell",
-            "-Command",
-            f"Expand-Archive -Path '{max_zip}' -DestinationPath '{max_setup_dir}' -Force",
-        ]
-    )
+    # Windows PowerShell can load a PowerShell 7 archive module that requires a
+    # newer .NET overload. Python handles this checksum-verified ZIP directly.
+    run([sys.executable, "-m", "zipfile", "-e", str(max_zip), str(max_setup_dir)])
 
     setup_exe = max_setup_dir / f"3dsMax{version}" / "Setup.exe"
     if not setup_exe.exists():
@@ -125,18 +123,32 @@ def _install_3dsmax(version):
         sys.exit(1)
 
     print("Starting 3ds Max installation...")
-    result = subprocess.run(
-        ["powershell", "-Command", f'Start-Process "{setup_exe}" -ArgumentList "-q" -Wait'],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    print(f"Installation exit code: {result.returncode}")
-    if result.stdout:
-        print(f"Installation output: {result.stdout}")
-    if result.stderr:
-        print(f"Installation errors: {result.stderr}")
+    if os.environ.get("MAX_GUI_INSTALL_DIAGNOSTICS"):
+        # Start-Process -Wait also waits for descendant processes such as the
+        # Autodesk Access service. Track the installer itself on hosted runners.
+        process = subprocess.Popen([str(setup_exe), "-q"])
+        deadline = time.monotonic() + 1800
+        while process.poll() is None:
+            if time.monotonic() >= deadline:
+                process.kill()
+                raise TimeoutError("3ds Max installer did not exit within 30 minutes")
+            print(f"3ds Max installer PID {process.pid} is running", flush=True)
+            time.sleep(30)
+        print(f"Installation exit code: {process.returncode}", flush=True)
+        if process.returncode not in (0, 3010):
+            raise RuntimeError(f"3ds Max installer failed: {process.returncode}")
+    else:
+        result = subprocess.run(
+            ["powershell", "-Command", f'Start-Process "{setup_exe}" -ArgumentList "-q" -Wait'],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        print(f"Installation exit code: {result.returncode}")
+        if result.stdout:
+            print(f"Installation output: {result.stdout}")
+        if result.stderr:
+            print(f"Installation errors: {result.stderr}")
 
     # Verify installation
     max_exe = max_dir / "3dsmaxbatch.exe"
@@ -265,6 +277,11 @@ def setup_windows(max_versions):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Setup 3ds Max test environment")
     parser.add_argument("--versions", nargs="+", required=True, help="3ds Max versions to install")
+    parser.add_argument(
+        "--gui-only",
+        action="store_true",
+        help="Install only 3ds Max for the Scanline GUI smoke test (no V-Ray or pywin32 setup)",
+    )
     args = parser.parse_args()
 
     max_versions = args.versions
@@ -273,7 +290,11 @@ if __name__ == "__main__":
     print(f"Setting up {system} with 3ds Max {', '.join(max_versions)}")
 
     if system == "Windows":
-        setup_windows(max_versions)
+        if args.gui_only:
+            for version in max_versions:
+                _install_3dsmax(version)
+        else:
+            setup_windows(max_versions)
     else:
         print(f"Unsupported platform: {system}")
         print("3ds Max is only supported on Windows")

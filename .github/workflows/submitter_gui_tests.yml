@@ -39,7 +39,6 @@ jobs:
       MAX_VERSION: "2026"
       INSTALLER_BUCKET: ${{ secrets.INSTALLER_BUCKET }}
       INSTALLER_BUCKET_EXPECTED_OWNER: ${{ secrets.INSTALLER_BUCKET_EXPECTED_OWNER }}
-      MAX_SETUP_WORK_DIR: ${{ runner.temp }}/3dsmax_setup
       ADSKFLEX_LICENSE_FILE: "27002@127.0.0.1"
       FLEXLM_TIMEOUT: "3000000"
     steps:
@@ -89,6 +88,8 @@ jobs:
 
       - name: Install 3ds Max and configure network licensing
         shell: pwsh
+        env:
+          MAX_SETUP_WORK_DIR: ${{ runner.temp }}/3dsmax_setup
         run: |
           python pipeline/setup-runner.py --versions $env:MAX_VERSION --gui-only
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

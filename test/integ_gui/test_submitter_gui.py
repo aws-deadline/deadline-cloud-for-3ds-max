@@ -80,7 +80,7 @@ def test_submit_job_via_gui(tmp_path):
     from deadline_test_fixtures.job_bundle import find_complete_job_bundle
     import yaml
 
-    from ._pages import MaxSubmitterDialog
+    from ._pages import MaxSubmitterDialog, dismiss_privacy_dialog
 
     executable = Path(
         os.environ.get("MAX_GUI_EXECUTABLE", r"C:\Program Files\Autodesk\3ds Max 2026\3dsmax.exe")
@@ -122,6 +122,7 @@ def test_submit_job_via_gui(tmp_path):
             deadline = time.monotonic() + STARTUP_TIMEOUT
             while not status.exists() and time.monotonic() < deadline:
                 assert proc.poll() is None, f"Max exited during startup: {proc.returncode}"
+                dismiss_privacy_dialog(proc.pid)
                 time.sleep(1)
             assert status.exists(), "Max startup timed out; inspect licensing/startup diagnostics"
             report = status.read_text(encoding="utf-8")

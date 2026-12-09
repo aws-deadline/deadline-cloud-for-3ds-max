@@ -10,6 +10,28 @@ import xa11y
 from deadline_test_fixtures.xa11y import SharedSubmitterDialog
 
 
+def dismiss_privacy_dialog(pid: int) -> None:
+    """Complete Autodesk's first-run prompt without opting into optional data use."""
+    try:
+        for app in xa11y.App.list():
+            if app.pid != pid:
+                continue
+            privacy = app.locator(
+                'dialog[name="Privacy Settings"], window[name="Privacy Settings"]'
+            )
+            if not privacy.exists():
+                continue
+            for label in ("Help develop new products and services", "Personalize our offers"):
+                checkbox = privacy.descendant(f'check_box[name="{label}"]')
+                if checkbox.element().checked == "on":
+                    checkbox.toggle()
+                assert checkbox.element().checked == "off", f"Could not disable {label}"
+            privacy.descendant('button[name="OK"]').press()
+            print("Confirmed Autodesk privacy settings with optional data collection disabled")
+    except xa11y.XA11yError:
+        pass  # The prompt can disappear between discovering it and resolving its controls.
+
+
 class MaxSubmitterDialog(SharedSubmitterDialog):
     @classmethod
     def wait_for(cls, pid: int, timeout: float = 120) -> MaxSubmitterDialog:

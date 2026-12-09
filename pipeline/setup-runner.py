@@ -112,13 +112,9 @@ def _install_3dsmax(version):
     verify_checksum(max_zip, MAX_CHECKSUMS[version]["windows"])
 
     print("Extracting 3ds Max installer...")
-    run(
-        [
-            "powershell",
-            "-Command",
-            f"Expand-Archive -Path '{max_zip}' -DestinationPath '{max_setup_dir}' -Force",
-        ]
-    )
+    # Windows PowerShell can load a PowerShell 7 archive module that requires a
+    # newer .NET overload. Python handles this checksum-verified ZIP directly.
+    run([sys.executable, "-m", "zipfile", "-e", str(max_zip), str(max_setup_dir)])
 
     setup_exe = max_setup_dir / f"3dsMax{version}" / "Setup.exe"
     if not setup_exe.exists():

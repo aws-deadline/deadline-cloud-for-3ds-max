@@ -36,6 +36,7 @@ jobs:
       contents: read
       id-token: write
     env:
+      PYTHONUNBUFFERED: "1"
       MAX_VERSION: "2026"
       INSTALLER_BUCKET: ${{ secrets.INSTALLER_BUCKET }}
       INSTALLER_BUCKET_EXPECTED_OWNER: ${{ secrets.INSTALLER_BUCKET_EXPECTED_OWNER }}
@@ -86,13 +87,19 @@ jobs:
           aws-region: ${{ secrets.AWS_REGION }}
           mask-aws-account-id: true
 
-      - name: Install 3ds Max and configure network licensing
+      - name: Install 3ds Max
+        timeout-minutes: 35
         shell: pwsh
         env:
           MAX_SETUP_WORK_DIR: ${{ runner.temp }}/3dsmax_setup
+          MAX_GUI_INSTALL_DIAGNOSTICS: "1"
         run: |
           python pipeline/setup-runner.py --versions $env:MAX_VERSION --gui-only
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Configure network licensing and test environment
+        shell: pwsh
+        run: |
           python pipeline/configure-max-license.py --version $env:MAX_VERSION --server $env:ADSKFLEX_LICENSE_FILE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           hatch env create integ-gui
@@ -161,11 +168,26 @@ jobs:
           Get-Process -Name session-manager-plugin -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           $global:LASTEXITCODE = 0
 
+      - name: Collect Autodesk setup diagnostics
+        if: failure() || cancelled()
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP "max_setup_diagnostics"
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          foreach ($source in @("$env:LOCALAPPDATA\Autodesk\ODIS\logs", "$env:ProgramData\Autodesk\ODIS\logs")) {
+            if (Test-Path $source) { Copy-Item $source $dest -Recurse -Force -ErrorAction Continue }
+          }
+          Get-ChildItem $env:TEMP -Filter "Autodesk*.log" -ErrorAction SilentlyContinue | Copy-Item -Destination $dest -Force
+          Get-ChildItem "C:\Program Files\Autodesk\3ds Max $env:MAX_VERSION" -ErrorAction SilentlyContinue |
+            Select-Object Name,Length | Out-File "$dest\installed_files.txt"
+
       - name: Upload failure diagnostics
         if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: max-2026-gui-diagnostics
-          path: ${{ runner.temp }}/max_gui
+          path: |
+            ${{ runner.temp }}/max_gui
+            ${{ runner.temp }}/max_setup_diagnostics
           if-no-files-found: ignore
           retention-days: 7

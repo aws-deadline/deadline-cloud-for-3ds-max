@@ -155,8 +155,9 @@ def test_submit_job_via_gui(tmp_path):
             parameters = yaml.safe_load(
                 (bundle / "parameter_values.yaml").read_text(encoding="utf-8")
             )["parameterValues"]
-            assert next(p["value"] for p in parameters if p["name"] == "MaxSceneFile") == str(
-                tmp_path / "smoke.max"
+            assert (
+                Path(next(p["value"] for p in parameters if p["name"] == "MaxSceneFile"))
+                == tmp_path / "smoke.max"
             )
         except BaseException:
             capture_diagnostics(proc.pid, tmp_path)

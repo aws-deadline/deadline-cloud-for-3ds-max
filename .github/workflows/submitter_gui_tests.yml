@@ -1,7 +1,7 @@
 name: 3ds Max Submitter GUI Tests
 
-# Exercise Max 2026 on mainline and the trusted CI branch.
-# Adding this workflow to the release gate is a separate follow-up.
+# Exercise Max 2026 on mainline, the trusted CI branch, and exact release tags
+# passed by the release workflow running on a trusted branch.
 on:
   push:
     branches: [mainline, feature/ci-tests]

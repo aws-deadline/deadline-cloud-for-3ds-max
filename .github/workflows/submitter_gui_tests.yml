@@ -31,6 +31,7 @@ jobs:
     timeout-minutes: 90
     concurrency:
       group: 3ds-max-gui-license
+      queue: max
       cancel-in-progress: false
     permissions:
       contents: read
@@ -117,7 +118,7 @@ jobs:
         shell: pwsh
         env:
           MAX_SETUP_WORK_DIR: ${{ runner.temp }}/3dsmax_setup
-          MAX_GUI_INSTALL_DIAGNOSTICS: "1"
+          MAX_INSTALL_TRACK_SETUP_PROCESS: "1"
         run: |
           python pipeline/setup-runner.py --versions $env:MAX_VERSION --gui-only
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

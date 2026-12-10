@@ -123,7 +123,7 @@ def _install_3dsmax(version):
         sys.exit(1)
 
     print("Starting 3ds Max installation...")
-    if os.environ.get("MAX_GUI_INSTALL_DIAGNOSTICS"):
+    if os.environ.get("MAX_INSTALL_TRACK_SETUP_PROCESS"):
         # Start-Process -Wait also waits for descendant processes such as the
         # Autodesk Access service. Track the installer itself on hosted runners.
         process = subprocess.Popen([str(setup_exe), "-q"])

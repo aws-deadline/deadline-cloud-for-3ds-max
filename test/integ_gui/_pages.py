@@ -76,6 +76,6 @@ class MaxSubmitterDialog(SharedSubmitterDialog):
                     ):
                         return
             except xa11y.XA11yError:
-                pass
+                pass  # UIA can be unavailable while the submission progress dialog closes.
             time.sleep(0.5)
         raise TimeoutError("Submitter did not show 'Submission complete'")

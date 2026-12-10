@@ -66,7 +66,9 @@ Before running it:
 
 The workflow is restricted to the canonical repository's trusted branches.
 Pull requests and forks receive no installer or licensing access. License use
-is serialized and tunnel teardown runs after failures or cancellation.
+is serialized with `queue: max`, allowing up to 100 pending jobs without newer
+pushes replacing a queued release test. Tunnel teardown runs after failures or
+cancellation.
 
 The [Windows validation run](https://github.com/aws-deadline/deadline-cloud-for-3ds-max/actions/runs/48418340010)
 passed with Max 2026 and Python 3.11, including installation, interactive

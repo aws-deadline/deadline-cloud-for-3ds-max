@@ -264,3 +264,9 @@ hatch run integ:test_adaptors
 ```powershell
 python -m pywin32_postinstall -install
 ```
+
+## Submitter GUI smoke test
+
+The Windows GUI suite opens the real 3ds Max submitter and submits to a local
+mock Deadline Cloud service. See [test/integ_gui/README.md](test/integ_gui/README.md)
+for prerequisites and instructions.

@@ -1,0 +1,211 @@
+name: 3ds Max Submitter GUI Tests
+
+# Exercise Max 2026 on mainline and the trusted CI branch.
+# Adding this workflow to the release gate is a separate follow-up.
+on:
+  push:
+    branches: [mainline, feature/ci-tests]
+    paths-ignore: [CHANGELOG.md]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to test; omit to test the selected branch
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: Exact release tag to test
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  GuiTestsWindows:
+    if: >-
+      github.repository == 'aws-deadline/deadline-cloud-for-3ds-max' &&
+      (github.ref == 'refs/heads/mainline' || github.ref == 'refs/heads/feature/ci-tests')
+    name: Submitter GUI (Windows, Max 2026)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    concurrency:
+      group: 3ds-max-gui-license
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PYTHONUNBUFFERED: "1"
+      MAX_VERSION: "2026"
+      INSTALLER_BUCKET: ${{ secrets.INSTALLER_BUCKET }}
+      INSTALLER_BUCKET_EXPECTED_OWNER: ${{ secrets.INSTALLER_BUCKET_EXPECTED_OWNER }}
+      ADSKFLEX_LICENSE_FILE: "27002@127.0.0.1"
+      FLEXLM_TIMEOUT: "3000000"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: true
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+
+      - name: Check runner onboarding
+        shell: pwsh
+        env:
+          OIDC_ROLE: ${{ secrets.AWS_OIDC_ROLE_ARN }}
+          TEST_REGION: ${{ secrets.AWS_REGION }}
+          LICENSE_ROLE: ${{ secrets.LICENSE_ROLE_ARN }}
+          BASTION_TAG: ${{ secrets.BASTION_INSTANCE_TAG }}
+        run: |
+          foreach ($name in @("OIDC_ROLE", "TEST_REGION", "LICENSE_ROLE", "BASTION_TAG", "INSTALLER_BUCKET", "INSTALLER_BUCKET_EXPECTED_OWNER")) {
+            if (-not [Environment]::GetEnvironmentVariable($name)) {
+              throw "Missing $name. Complete GitHub runner onboarding documented in test/integ_gui/README.md."
+            }
+          }
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Validate scene fixture
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; scene = Path('test/integ/test_scripts/minimal_test/scene/test.max'); assert not scene.read_bytes().startswith(b'version https://git-lfs.github.com/spec/v1'), 'Scene is a Git LFS pointer; enable LFS checkout'"
+          exit $LASTEXITCODE
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.4"
+
+      - name: Set up Session Manager plugin
+        shell: pwsh
+        run: |
+          $ssmBin = "$env:ProgramFiles\Amazon\SessionManagerPlugin\bin\session-manager-plugin.exe"
+          if (-not (Test-Path $ssmBin)) {
+            $ssmInstaller = Join-Path $env:RUNNER_TEMP "ssm-plugin.exe"
+            Invoke-WebRequest "https://s3.amazonaws.com/session-manager-downloads/plugin/1.2.835.0/windows/SessionManagerPluginSetup.exe" -OutFile $ssmInstaller
+            if ((Get-FileHash $ssmInstaller -Algorithm SHA256).Hash.ToLower() -ne "3412f55e21632977e5a28c37938e706388f76fc769a016eaeec0cace0926c4e1") {
+              throw "Session Manager installer checksum mismatch"
+            }
+            $installer = Start-Process $ssmInstaller -ArgumentList "/install", "/quiet", "/norestart" -Wait -PassThru
+            if ($installer.ExitCode -notin @(0, 3010)) { throw "Session Manager installation failed: $($installer.ExitCode)" }
+          }
+          if (-not (Test-Path $ssmBin)) { throw "Session Manager executable not found" }
+          & $ssmBin --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:ProgramFiles\Amazon\SessionManagerPlugin\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Install build tools
+        shell: pwsh
+        run: |
+          uv pip install --system "hatch==1.18.0" boto3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "HATCH_ENV_TYPE_VIRTUAL_UV_PATH=$((Get-Command uv).Source)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Install 3ds Max
+        timeout-minutes: 35
+        shell: pwsh
+        env:
+          MAX_SETUP_WORK_DIR: ${{ runner.temp }}/3dsmax_setup
+          MAX_INSTALL_TRACK_SETUP_PROCESS: "1"
+        run: |
+          python pipeline/setup-runner.py --versions $env:MAX_VERSION --gui-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Configure network licensing and test environment
+        shell: pwsh
+        run: |
+          python pipeline/configure-max-license.py --version $env:MAX_VERSION --server $env:ADSKFLEX_LICENSE_FILE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          hatch env create integ-gui
+          exit $LASTEXITCODE
+
+      - name: Refresh AWS credentials after installation
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Open Autodesk license tunnels and run smoke test
+        shell: pwsh
+        env:
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          LICENSE_ROLE_ARN: ${{ secrets.LICENSE_ROLE_ARN }}
+          BASTION_INSTANCE_TAG: ${{ secrets.BASTION_INSTANCE_TAG }}
+        run: |
+          aws configure set profile.license.role_arn $env:LICENSE_ROLE_ARN
+          aws configure set profile.license.credential_source Environment
+          aws configure set profile.license.region $env:AWS_REGION
+          $bastion = (aws ec2 describe-instances `
+            --filters "Name=tag:Name,Values=$env:BASTION_INSTANCE_TAG" "Name=instance-state-name,Values=running" `
+            --query 'Reservations[0].Instances[0].InstanceId' --profile license --output text).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $bastion -or $bastion -eq "None") { throw "License bastion not found" }
+
+          foreach ($port in @("27002", "2702")) {
+            $paramsFile = Join-Path $env:RUNNER_TEMP "ssm_params_$port.json"
+            @{portNumber=@($port);localPortNumber=@($port)} | ConvertTo-Json -Compress | Out-File $paramsFile -Encoding ascii
+            $ssmLog = Join-Path $env:RUNNER_TEMP "ssm_$port.log"
+            Start-Process aws -ArgumentList @("ssm", "start-session", "--target", $bastion, "--document-name", "DccInteg-PortForwardToLicenseServer", "--parameters", "file://`"$paramsFile`"", "--profile", "license") -NoNewWindow -RedirectStandardOutput $ssmLog
+            $ready = $false
+            for ($attempt = 0; $attempt -lt 12; $attempt++) {
+              Start-Sleep -Seconds 5
+              if (Test-NetConnection 127.0.0.1 -Port $port -WarningAction SilentlyContinue -InformationLevel Quiet) { $ready = $true; break }
+            }
+            if (-not $ready) { throw "License port $port did not become ready" }
+          }
+          $env:MAX_GUI_EXECUTABLE = "C:\Program Files\Autodesk\3ds Max $env:MAX_VERSION\3dsmax.exe"
+          hatch run integ-gui:test --basetemp "$env:RUNNER_TEMP\max_gui" -rA
+          exit $LASTEXITCODE
+
+      - name: Tear down license tunnels
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($port in @("27002", "2702")) {
+            $log = Join-Path $env:RUNNER_TEMP "ssm_$port.log"
+            if (Test-Path $log) {
+              $match = Select-String -Path $log -Pattern 'SessionId: ([A-Za-z0-9._-]+)' | Select-Object -First 1
+              if ($match) {
+                aws ssm terminate-session --session-id $match.Matches[0].Groups[1].Value --profile license
+                if ($LASTEXITCODE -ne 0) { Write-Warning "Could not terminate SSM session" }
+              }
+            }
+          }
+          Get-Process -Name session-manager-plugin -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          $global:LASTEXITCODE = 0
+
+      - name: Collect Autodesk setup diagnostics
+        if: failure() || cancelled()
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP "max_setup_diagnostics"
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          foreach ($source in @("$env:LOCALAPPDATA\Autodesk\ODIS\logs", "$env:ProgramData\Autodesk\ODIS\logs")) {
+            if (Test-Path $source) { Copy-Item $source $dest -Recurse -Force -ErrorAction Continue }
+          }
+          Get-ChildItem $env:TEMP -Filter "Autodesk*.log" -ErrorAction SilentlyContinue | Copy-Item -Destination $dest -Force
+          Get-ChildItem "C:\Program Files\Autodesk\3ds Max $env:MAX_VERSION" -ErrorAction SilentlyContinue |
+            Select-Object Name,Length | Out-File "$dest\installed_files.txt"
+
+      - name: Upload failure diagnostics
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: max-2026-gui-diagnostics
+          path: |
+            ${{ runner.temp }}/max_gui
+            ${{ runner.temp }}/max_setup_diagnostics
+          if-no-files-found: ignore
+          retention-days: 7

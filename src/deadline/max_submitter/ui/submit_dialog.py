@@ -59,7 +59,6 @@ class SubmitMaxJobToDeadlineDialog(SubmitJobToDeadlineDialog):
         host_requirements=None,
         *,
         purpose=None,
-        output_directories=None,
     ):
         """
         Wrapper callback that routes to V-Ray export or regular 3ds Max render.
@@ -71,13 +70,12 @@ class SubmitMaxJobToDeadlineDialog(SubmitJobToDeadlineDialog):
         ``(widget, job_bundle_dir, settings, queue_parameters, asset_references,
         host_requirements, purpose=...)``. The dialog passes the Host requirements
         tab value as the 6th positional argument, so ``host_requirements`` must be
-        the 6th parameter here. ``output_directories`` is never passed by the
-        dialog, so it is keyword-only and defaults to the output directories on
-        the Job attachments tab.
-        """
-        if output_directories is None:
-            output_directories = set(asset_references.output_directories)
+        the 6th parameter here.
 
+        Each route calls its callback with keywords only, and every callback this
+        dialog is opened with must accept them: the 3ds Max render callback and the
+        V-Ray Standalone submitter's ``on_create_vrscene_job_bundle_callback``.
+        """
         # Check if the 3dsmaxcmd render tab exists and is enabled (takes precedence)
         if hasattr(self, "maxcmd_widget") and self.maxcmd_widget.is_maxcmd_enabled():
             _logger.info("3dsmaxcmd render is enabled - creating 3dsmaxcmd render job")
@@ -142,7 +140,6 @@ class SubmitMaxJobToDeadlineDialog(SubmitJobToDeadlineDialog):
                     settings=settings,
                     queue_parameters=queue_parameters,
                     asset_references=asset_references,
-                    output_directories=output_directories,
                     host_requirements=host_requirements,
                     purpose=purpose,
                 )

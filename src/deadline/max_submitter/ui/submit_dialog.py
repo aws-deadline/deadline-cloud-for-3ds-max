@@ -102,6 +102,7 @@ class SubmitMaxJobToDeadlineDialog(SubmitJobToDeadlineDialog):
                 host_requirements=host_requirements,
                 purpose=purpose,
             )
+            self._save_sticky_host_requirements(settings, host_requirements)
             return
 
         # Check if V-Ray Export tab exists and is enabled
@@ -128,10 +129,12 @@ class SubmitMaxJobToDeadlineDialog(SubmitJobToDeadlineDialog):
                 host_requirements=host_requirements,
                 purpose=purpose,
             )
+            self._save_sticky_host_requirements(settings, host_requirements)
         else:
             _logger.info("V-Ray Export is disabled - creating regular 3ds Max render job")
 
-            # Call original 3ds Max render job creation
+            # Call original 3ds Max render job creation. It saves the render
+            # sticky settings, including host_requirements, when it succeeds.
             if self._original_callback:
                 self._original_callback(
                     widget=widget,
@@ -143,6 +146,28 @@ class SubmitMaxJobToDeadlineDialog(SubmitJobToDeadlineDialog):
                     host_requirements=host_requirements,
                     purpose=purpose,
                 )
+
+    @staticmethod
+    def _save_sticky_host_requirements(settings, host_requirements) -> None:
+        """
+        Save the Host requirements tab value as a sticky setting, and nothing else.
+
+        The regular render route saves it with the rest of its sticky settings.
+        The 3dsmaxcmd and V-Ray Export routes call this once their job bundle is
+        written: they don't write the render sticky settings file, and a full
+        write from here would reset values the regular route owns (attachments,
+        for example) to defaults, so only this one field is merged in.
+
+        Settings classes without the field, such as the V-Ray Standalone
+        submitter's (whose dialog has no Host requirements tab), are left alone.
+        """
+        if not hasattr(settings, "update_sticky_settings"):
+            return
+        settings.host_requirements = host_requirements
+        try:
+            settings.update_sticky_settings(["host_requirements"])
+        except Exception as e:
+            _logger.warning(f"Could not save the host requirements as a sticky setting: {e}")
 
     def _add_vray_export_tab_if_available(self):
         """

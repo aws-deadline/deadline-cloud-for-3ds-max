@@ -57,6 +57,122 @@ def _outputs():
         yield outputs
 
 
+_RETARGET_TYFLOW = (
+    "deadline.max_adaptor.MaxClient.render_handlers.default_max_handler"
+    ".retarget_tyflow_cache_readers"
+)
+
+
+@patch(_RT)
+class TestRetargetTyFlowCacheReaders:
+    """After the Asset Tracking retarget, tyFlow's cache readers are repointed too (when tyFlow is
+    loaded), skipping the files the Asset Tracking retarget already mapped."""
+
+    def test_called_with_the_paths_already_mapped(self, mock_rt: MagicMock, capsys) -> None:
+        _scene(mock_rt, list(_MAPPING))
+        handler = _handler()
+
+        with patch(_RETARGET_TYFLOW, return_value=1) as mock_tyflow:
+            handler._retarget_scene_assets()
+
+        mock_tyflow.assert_called_once()
+        args, kwargs = mock_tyflow.call_args
+        assert args == (handler.map_path,)
+        assert kwargs["skip"] == set(_MAPPING.values())
+        assert kwargs["log"] == handler.log_to_console
+        assert "Retargeted 1 tyFlow cache reader(s)" in capsys.readouterr().out
+
+    def test_refused_retarget_is_not_skipped(self, mock_rt: MagicMock) -> None:
+        """A file 3ds Max refused to retarget is still at its original path, so the tyFlow step
+        may map it."""
+        _scene(mock_rt, list(_MAPPING), retarget_result=False)
+        handler = _handler()
+
+        with patch(_RETARGET_TYFLOW, return_value=0) as mock_tyflow:
+            handler._retarget_scene_assets()
+
+        assert mock_tyflow.call_args.kwargs["skip"] == set()
+
+    def test_not_called_without_map_path(self, mock_rt: MagicMock) -> None:
+        handler = DefaultMaxHandler()
+        handler.map_path = None
+
+        with patch(_RETARGET_TYFLOW) as mock_tyflow:
+            handler._retarget_scene_assets()
+
+        mock_tyflow.assert_not_called()
+
+
+class TestTyFlowCachesForEveryRenderer:
+    """tyCache objects belong to the scene, not to a renderer, so every handler repoints them."""
+
+    @pytest.mark.parametrize(
+        "module, cls",
+        [
+            ("default_max_handler", "DefaultMaxHandler"),
+            ("art_handler", "ArtHandler"),
+            ("corona_handler", "CoronaHandler"),
+            ("redshift_handler", "RedshiftHandler"),
+        ],
+    )
+    def test_handlers_without_their_own_mapping(self, module, cls) -> None:
+        import importlib
+
+        handler_type = getattr(
+            importlib.import_module(f"deadline.max_adaptor.MaxClient.render_handlers.{module}"),
+            cls,
+        )
+        handler = handler_type()
+        handler.map_path = MagicMock(side_effect=lambda p: p)
+        with patch(_RETARGET_TYFLOW, return_value=0) as mock_tyflow:
+            handler._apply_path_mapping()
+
+        mock_tyflow.assert_called_once()
+        assert mock_tyflow.call_args.args == (handler.map_path,)
+        assert set(mock_tyflow.call_args.kwargs["skip"]) == set()
+
+    @patch.dict(
+        "os.environ",
+        {
+            "VRAY_FOR_3DSMAX2025_MAIN": "/path/to/main",
+            "VRAY_FOR_3DSMAX2025_PLUGINS": "/path/to/plugins",
+            "VRAY_MDL_PATH_3DSMAX2025": "/path/to/mdl",
+        },
+    )
+    @patch(
+        "deadline.max_adaptor.MaxClient.render_handlers.vray_handler.get_max_version_year",
+        new=lambda: 2025,
+    )
+    @patch("deadline.max_adaptor.MaxClient.render_handlers.vray_handler.rt")
+    def test_vray_repoints_tyflow_caches_after_its_own_assets(self, mock_rt: MagicMock) -> None:
+        from deadline.max_adaptor.MaxClient.render_handlers.vray_handler import VrayHandler
+
+        mock_rt.objects = []
+        handler = VrayHandler(gpu=False)
+        handler.map_path = MagicMock(side_effect=lambda p: p)
+        order: List[str] = []
+
+        def tyflow_step(*args, **kwargs) -> int:
+            order.append("tyflow")
+            return 0
+
+        with (
+            patch.object(handler, "_apply_vray_proxy_path_mapping", lambda: order.append("proxy")),
+            patch.object(handler, "_apply_bitmap_path_mapping", lambda: order.append("bitmap")),
+            patch(_RETARGET_TYFLOW, side_effect=tyflow_step),
+        ):
+            handler._apply_path_mapping()
+
+        assert order == ["proxy", "bitmap", "tyflow"]
+
+    def test_no_map_path_does_nothing(self) -> None:
+        handler = DefaultMaxHandler()
+        handler.map_path = None
+        with patch(_RETARGET_TYFLOW) as mock_tyflow:
+            handler._apply_path_mapping()
+        mock_tyflow.assert_not_called()
+
+
 @patch(_RT)
 class TestRetargetSceneAssets:
     def test_retargets_every_mapped_asset(self, mock_rt: MagicMock, capsys) -> None:
@@ -176,7 +292,7 @@ class TestArnoldApplyPathMapping:
         mock_retarget.assert_not_called()
 
     @pytest.mark.parametrize("handler_type", [DefaultMaxHandler])
-    def test_other_handlers_are_unchanged(self, handler_type) -> None:
+    def test_other_handlers_do_not_retarget_every_asset(self, handler_type) -> None:
         handler = _handler(handler_type)
 
         with patch.object(handler_type, "_retarget_scene_assets") as mock_retarget:

@@ -11,7 +11,7 @@ import ntpath
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING, Callable, Iterable, Optional
 
 import pymxs  # noqa
 from pymxs import runtime as rt
@@ -25,6 +25,7 @@ from deadline.max_shared.utilities.max_utils import (
     get_render_elements,
     is_output_asset,
 )
+from deadline.max_shared.utilities.tyflow_utils import retarget_tyflow_cache_readers
 
 if TYPE_CHECKING:
     from deadline.max_adaptor.MaxClient.render_element_manager import RenderElementManager
@@ -568,9 +569,28 @@ class DefaultMaxHandler:
     def _apply_path_mapping(self) -> None:
         """
         Applies path mapping to scene assets after scene load.
-        Override in subclasses to handle renderer-specific assets.
+
+        The base handler, used by every renderer without its own override, points tyFlow's
+        tyCache objects and modifiers at their mapped files when tyFlow is loaded: those caches
+        belong to the scene, not to a renderer. Override in subclasses to handle
+        renderer-specific assets, and call ``_retarget_tyflow_caches`` from the override.
         """
-        pass  # Base implementation does nothing
+        self._retarget_tyflow_caches()
+
+    def _retarget_tyflow_caches(self, skip: Iterable[str] = ()) -> None:
+        """
+        Point tyFlow's tyCache objects and modifiers at their mapped files. Does nothing when
+        tyFlow isn't loaded, when the scene has no tyFlow cache readers, or without path mapping.
+
+        :param skip: paths another step has already mapped, so they aren't mapped twice
+        """
+        if self.map_path is None:
+            return
+        tyflow_count = retarget_tyflow_cache_readers(
+            self.map_path, skip=skip, log=self.log_to_console
+        )
+        if tyflow_count:
+            self.log_to_console(f"Retargeted {tyflow_count} tyFlow cache reader(s)")
 
     def _retarget_scene_assets(self) -> None:
         """
@@ -586,6 +606,10 @@ class DefaultMaxHandler:
         The scene file itself and render outputs (``#RenderOutput``, ``#VideoPost``) are skipped:
         the scene is already open from its mapped path, and the adaptor sets output paths for each
         frame. Failures are logged and skipped so one bad asset can't stop the render.
+
+        When tyFlow is loaded, its tyCache objects and modifiers are then pointed at their mapped
+        files too (``_retarget_tyflow_caches``), in case Asset Tracking didn't list one. A reader
+        whose file this retarget already mapped is skipped, so no path is mapped twice.
 
         Not called by the base handler. A renderer handler opts in from ``_apply_path_mapping``.
         """
@@ -609,6 +633,7 @@ class DefaultMaxHandler:
         # 3ds Max runs on Windows only, so compare paths with Windows rules (ntpath) on any host.
         scene_file = ntpath.normcase(ntpath.normpath(f"{rt.maxFilePath}{rt.maxFileName}"))
         mapped_count = 0
+        mapped_paths: set[str] = set()
         for file in files:
             original_path = str(file)
             if not original_path or original_path.lower() == "undefined":
@@ -633,6 +658,7 @@ class DefaultMaxHandler:
                 continue
             if retargeted:
                 mapped_count += 1
+                mapped_paths.add(mapped_path)
                 self.log_to_console(f"Retargeted asset: {original_path} -> {mapped_path}")
             else:
                 self.log_to_console(
@@ -640,6 +666,8 @@ class DefaultMaxHandler:
                 )
 
         self.log_to_console(f"Asset path mapping complete: {mapped_count} assets retargeted")
+
+        self._retarget_tyflow_caches(skip=mapped_paths)
 
     def log_to_console(self, message: str) -> None:
         """

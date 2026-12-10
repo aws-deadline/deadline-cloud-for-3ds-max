@@ -112,6 +112,7 @@ class VrayHandler(DefaultMaxHandler):
         Currently handles:
         - VRayProxy objects (.vrmesh files)
         - Bitmap textures (all Bitmaptexture instances in the scene)
+        - tyFlow tyCache objects and modifiers, when tyFlow is loaded
         """
         self.log_to_console("VrayHandler._apply_path_mapping called")
         if self.map_path is None:
@@ -123,6 +124,7 @@ class VrayHandler(DefaultMaxHandler):
         )
         self._apply_vray_proxy_path_mapping()
         self._apply_bitmap_path_mapping()
+        self._retarget_tyflow_caches()
 
     def _apply_vray_proxy_path_mapping(self) -> None:
         """

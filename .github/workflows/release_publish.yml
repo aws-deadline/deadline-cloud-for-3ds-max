@@ -47,8 +47,19 @@ jobs:
       tag: ${{ needs.TagRelease.outputs.tag }}
       os: windows
 
+  SubmitterGuiTests:
+    needs: [TagRelease, UnitTests]
+    name: Windows Submitter GUI Tests
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/submitter_gui_tests.yml
+    secrets: inherit
+    with:
+      tag: ${{ needs.TagRelease.outputs.tag }}
+
   PreRelease:
-      needs: [TagRelease, UnitTests, IntegrationTests]
+      needs: [TagRelease, UnitTests, IntegrationTests, SubmitterGuiTests]
       uses: aws-deadline/.github/.github/workflows/reusable_prerelease.yml@mainline
       permissions:
         id-token: write
@@ -99,7 +110,7 @@ jobs:
       oses: "['Windows']"
 
   Release:
-      needs: [TagRelease, PreRelease]
+      needs: [TagRelease, PreRelease, BuildAndStageInstallers]
       uses: aws-deadline/.github/.github/workflows/reusable_release.yml@mainline
       secrets: inherit
       permissions:

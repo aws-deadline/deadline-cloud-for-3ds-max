@@ -74,8 +74,13 @@ licensing, GUI submission, saved-bundle validation, and tunnel cleanup.
 The harness handles Autodesk's first-run Privacy Settings dialog with optional
 data collection disabled.
 
-The existing CodeBuild tests remain in place. Adding this reusable workflow to
-the release dependency graph is a separate follow-up.
+The release workflow calls this reusable workflow with the exact tag from
+`TagRelease`, alongside the existing CodeBuild integration tests after unit
+tests pass. `PreRelease` requires both suites to pass before building release
+artifacts or publishing packages. GitHub release creation also requires
+`BuildAndStageInstallers` to succeed; CodeArtifact and PyPI publication follow
+the GitHub release. Release reruns must select `mainline` and provide a tag that
+contains the GUI harness.
 
 ## Diagnostics
 

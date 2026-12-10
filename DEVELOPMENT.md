@@ -40,6 +40,19 @@ hatch run fmt
 hatch run all:test
 ```
 
+### Weekly releases
+
+`Release: Bump` runs on Mondays at 14:00 UTC and opens or updates a version-bump
+PR using the shared release workflow. It uses the semantic-release configuration
+in `pyproject.toml`; when there are no releasable changes, it succeeds without
+creating a release PR or publishing artifacts. Manual runs can still force a
+patch, minor, or major bump.
+
+Merging the release PR triggers `Release: Publish`. Unit tests, CodeBuild
+integration tests, and the Windows submitter GUI test gate the exact release
+tag. Installer staging must succeed before GitHub release creation; CodeArtifact
+and PyPI publication follow it. Release PR merging remains a maintainer action.
+
 ### Dependency bundle smoke test
 
 The Dependency bundle smoke test PR workflow runs the real installer dependency

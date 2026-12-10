@@ -5,6 +5,7 @@
 """
 
 import logging
+import ntpath
 import os
 from pathlib import Path, PureWindowsPath
 from contextlib import contextmanager
@@ -20,10 +21,36 @@ from pymxs import runtime as rt
 _logger = logging.getLogger(__name__)
 
 
+def _comparable_path(path: str) -> str:
+    # 3ds Max runs on Windows only, so paths compare with Windows rules.
+    return ntpath.normcase(ntpath.normpath(path))
+
+
+def get_batch_render_output_paths() -> set[str]:
+    """
+    Return the output files of the scene's batch render views, as ``_comparable_path`` values.
+
+    Asset Tracking registers a batch render view's output as a ``#Bitmap`` asset, the type a
+    texture has, so ``is_output_asset`` can't tell it from an input. ``#BatchRender`` is the type
+    of the view's preset file, which is an input. If the views can't be read, nothing is left out.
+    """
+    paths: set[str] = set()
+    try:
+        manager = rt.batchRenderMgr
+        for index in range(1, int(manager.numViews) + 1):
+            output = manager.getView(index).outputFilename
+            if output:
+                paths.add(_comparable_path(str(output)))
+    except Exception as e:
+        _logger.debug(f"Could not read the batch render view outputs: {e}")
+    return paths
+
+
 def get_referenced_files() -> list:
     """
     Finds all referenced files (bitmap textures, xrefs).
-    Excludes render output files (render outputs, render elements, video post).
+    Excludes render output files (render outputs, render elements, video post, batch render
+    view outputs).
 
     :returns: list with paths to all referenced files
     :return_type: list
@@ -36,10 +63,11 @@ def get_referenced_files() -> list:
     # Note: ATSOps returns list[int, [file paths]]
     all_files = list(maps)[1]
 
-    # Filter out output assets (RenderOutput, VideoPost)
+    # Filter out output assets (RenderOutput, VideoPost) and batch render view outputs
+    batch_render_outputs = get_batch_render_output_paths()
     maps_in_scene = []
     for f in all_files:
-        if is_output_asset(f):
+        if is_output_asset(f) or _comparable_path(f) in batch_render_outputs:
             continue
         maps_in_scene.append(str(f.replace("\\", "/")))
 

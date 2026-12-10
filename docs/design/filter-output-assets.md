@@ -79,6 +79,7 @@ def get_referenced_files() -> list:
 2. Skip files with type `#RenderOutput` or `#VideoPost`
 3. Added try/except in nested file handling to handle cases where a nested file was filtered out
 4. If Asset Tracking can't answer, `is_output_asset()` treats the file as an input
+5. Skip the output files of batch render views, read from `batchRenderMgr` (see below)
 
 ## Asset Types Reference
 
@@ -90,6 +91,9 @@ def get_referenced_files() -> list:
 | `#ExternalLink` | External links | Yes |
 | `#RenderOutput` | Main render output, render elements | No |
 | `#VideoPost` | Video post output paths | No |
+| `#BatchRender` | Preset files (`.rps`) of batch render views | Yes |
+
+Asset Tracking gives a batch render view's output file the `#Bitmap` type, the type a texture has, so no asset type separates it from an input. In 3ds Max 2026, a view with output `view1_.exr` and preset `view1.rps` lists `view1_.exr` as `#Bitmap` only and `view1.rps` as `#BatchRender` only. So `get_referenced_files()` also leaves out every path that a view's `outputFilename` names, compared with Windows path rules. If the views can't be read, nothing is left out.
 
 ## Proposed Tests
 

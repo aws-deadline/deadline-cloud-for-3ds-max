@@ -188,6 +188,44 @@ class TestGetReferencedFilesFiltering:
         assert "C:/videopost/out.avi" not in result
         assert "C:/output/element_ao.exr" not in result
 
+    @staticmethod
+    def _batch_views(mock_rt, *outputs):
+        views = [MagicMock(outputFilename=output) for output in outputs]
+        mock_rt.batchRenderMgr.numViews = len(views)
+        mock_rt.batchRenderMgr.getView.side_effect = lambda index: views[index - 1]
+
+    def test_excludes_batch_render_view_outputs(self, mock_pymxs, mock_rt, mock_asset_manager):
+        """Asset Tracking types a batch render view's output as #Bitmap, like a texture, and its
+        preset file as #BatchRender. The output is left out; the preset file is an input."""
+        asset_map, create_asset = mock_asset_manager
+        files = [
+            "C:\\textures\\diffuse.jpg",
+            "C:\\batch\\View1_.exr",
+            "C:\\batch\\view1.rps",
+        ]
+        mock_rt.ATSOps.GetFiles.return_value = (3, files)
+        asset_map["C:\\batch\\view1.rps"] = create_asset("#BatchRender")
+        # The view's own spelling of the path differs in case and separators.
+        self._batch_views(mock_rt, "c:/batch/view1_.exr", "")
+
+        from deadline.max_submitter.utilities.max_utils import get_referenced_files
+
+        result = get_referenced_files()
+
+        assert result == ["C:/textures/diffuse.jpg", "C:/batch/view1.rps"]
+
+    def test_unreadable_batch_render_views_leave_out_nothing(
+        self, mock_pymxs, mock_rt, mock_asset_manager
+    ):
+        files = ["C:\\textures\\diffuse.jpg", "C:\\batch\\view1_.exr"]
+        mock_rt.ATSOps.GetFiles.return_value = (2, files)
+        mock_rt.batchRenderMgr.getView.side_effect = RuntimeError("no batch render manager")
+        mock_rt.batchRenderMgr.numViews = 1
+
+        from deadline.max_submitter.utilities.max_utils import get_referenced_files
+
+        assert get_referenced_files() == ["C:/textures/diffuse.jpg", "C:/batch/view1_.exr"]
+
 
 class TestGetRenderOutputInfo:
     """Tests for get_render_output_info() — Path-based decomposition of render output."""

@@ -148,6 +148,8 @@ class TestWrapperArgumentOrder:
         assert kwargs["purpose"] == purpose
         # The dialog never passes output directories, so they come from the attachments tab.
         assert kwargs["output_directories"] == {"C:/out"}
+        # The render callback saves every render sticky setting itself, so the wrapper doesn't.
+        settings.update_sticky_settings.assert_not_called()
 
     def test_no_host_requirements(self, submit_dialog_module):
         dialog = _dialog(submit_dialog_module)
@@ -184,6 +186,9 @@ class TestWrapperArgumentOrder:
 
         assert maxcmd_callback.call_args.kwargs["host_requirements"] == _HOST_REQUIREMENTS
         dialog._original_callback.assert_not_called()
+        # This route does not write the render sticky file, so the field is merged on its own.
+        assert settings.host_requirements == _HOST_REQUIREMENTS
+        settings.update_sticky_settings.assert_called_once_with(["host_requirements"])
 
     def test_host_requirements_reach_vray_export_callback(self, submit_dialog_module):
         dialog = _dialog(submit_dialog_module, vray_export_enabled=True)
@@ -205,3 +210,68 @@ class TestWrapperArgumentOrder:
 
         assert vray_callback.call_args.kwargs["host_requirements"] == _HOST_REQUIREMENTS
         dialog._original_callback.assert_not_called()
+        assert settings.host_requirements == _HOST_REQUIREMENTS
+        settings.update_sticky_settings.assert_called_once_with(["host_requirements"])
+
+    def test_failed_maxcmd_bundle_does_not_save_host_requirements(self, submit_dialog_module):
+        dialog = _dialog(submit_dialog_module, maxcmd_enabled=True)
+        settings = _settings()
+        maxcmd_callback = submit_dialog_module._stubs[
+            "maxcmd_submitter"
+        ].on_create_maxcmd_job_bundle_callback
+        maxcmd_callback.reset_mock()
+        maxcmd_callback.side_effect = RuntimeError("cancelled")
+
+        try:
+            with pytest.raises(RuntimeError):
+                dialog._on_create_job_bundle_wrapper(
+                    dialog,
+                    "/bundle",
+                    settings,
+                    [],
+                    AssetReferences(),
+                    _HOST_REQUIREMENTS,
+                    purpose=JobBundlePurpose.SUBMISSION,
+                )
+        finally:
+            maxcmd_callback.side_effect = None
+
+        settings.update_sticky_settings.assert_not_called()
+
+    def test_sticky_write_failure_does_not_fail_submission(self, submit_dialog_module):
+        dialog = _dialog(submit_dialog_module, maxcmd_enabled=True)
+        settings = _settings()
+        settings.update_sticky_settings.side_effect = OSError("read-only scene folder")
+
+        # Must not raise: the job bundle was written, only the sticky file failed.
+        dialog._on_create_job_bundle_wrapper(
+            dialog,
+            "/bundle",
+            settings,
+            [],
+            AssetReferences(),
+            _HOST_REQUIREMENTS,
+            purpose=JobBundlePurpose.SUBMISSION,
+        )
+
+    def test_settings_without_host_requirements_are_left_alone(self, submit_dialog_module):
+        """The V-Ray Standalone submitter opens this dialog with its own settings class and no
+        Host requirements tab; a maxcmd job from that dialog must not touch its settings."""
+
+        class _VRSceneSettings:
+            name = "job"
+            description = ""
+
+        dialog = _dialog(submit_dialog_module, maxcmd_enabled=True)
+        settings = _VRSceneSettings()
+
+        dialog._on_create_job_bundle_wrapper(
+            dialog,
+            "/bundle",
+            settings,
+            [],
+            AssetReferences(),
+            purpose=JobBundlePurpose.SUBMISSION,
+        )
+
+        assert not hasattr(settings, "host_requirements")

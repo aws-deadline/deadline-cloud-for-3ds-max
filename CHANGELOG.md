@@ -1,3 +1,17 @@
+## 0.4.6 (2026-12-10)
+
+
+### Features
+* **adaptor**: apply path mapping to Arnold jobs (#327) ([`0639454`](https://github.com/aws-deadline/deadline-cloud-for-3ds-max/commit/06394542bfddc0449a1df72e37ca6f44b0bc02bb))
+
+### Bug Fixes
+* attach whole cache sequences and path-map tyFlow caches on workers (#325) ([`358aa98`](https://github.com/aws-deadline/deadline-cloud-for-3ds-max/commit/358aa98a0a3b71246135c1243aebb01cb9dfb084))
+* keep the Host requirements tab values between submissions (#326) ([`9ba36db`](https://github.com/aws-deadline/deadline-cloud-for-3ds-max/commit/9ba36dbcac04fb251b95dd383df52e513d843acd))
+* keep render outputs out of auto-detected attachments (#324) ([`faa5109`](https://github.com/aws-deadline/deadline-cloud-for-3ds-max/commit/faa510928bd67136267f407e4e17d4fdbc105ae8))
+* **adaptor**: turn off the Arnold RenderView on workers (#323) ([`4e2ce49`](https://github.com/aws-deadline/deadline-cloud-for-3ds-max/commit/4e2ce49dd7b3e57936f1c0e596cf9c5672102a74))
+* pass the Host requirements tab values to the job (#322) ([`7bfbc60`](https://github.com/aws-deadline/deadline-cloud-for-3ds-max/commit/7bfbc609b1bd66c3722a3d51526f609480498f27))
+* run the adaptor's main() once so the daemon process exits (#321) ([`b595b51`](https://github.com/aws-deadline/deadline-cloud-for-3ds-max/commit/b595b51f40a362f9dca6a9e123f178df66d4bef4))
+
 ## 0.4.5 (2026-12-04)
 
 ### Bug Fixes

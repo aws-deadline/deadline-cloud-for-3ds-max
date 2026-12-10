@@ -64,7 +64,6 @@ def on_create_job_bundle_callback(
     settings: RenderSubmitterUISettings,
     queue_parameters: list[dict[str, Any]],
     asset_references: AssetReferences,
-    output_directories: set[str],
     host_requirements: Optional[dict[str, Any]] = None,
     purpose: JobBundlePurpose = JobBundlePurpose.SUBMISSION,
 ) -> None:
@@ -140,7 +139,6 @@ def on_create_job_bundle_callback(
                         state_set=state_set[0],
                         renderer=str(rt.renderers.current).split(":")[0],
                         frame_range=max_utils.get_frames(),
-                        output_directories=output_directories,
                         output_file_dir=output_dir,
                         output_file_name=output_file_name,
                         output_file_format=output_file_format,
@@ -171,7 +169,6 @@ def on_create_job_bundle_callback(
                     state_set=settings.state_set,
                     renderer=str(rt.renderers.current).split(":")[0],
                     frame_range=max_utils.get_frames(),
-                    output_directories=output_directories,
                     output_file_dir=output_dir,
                     output_file_name=output_file_name,
                     output_file_format=output_file_format,
@@ -184,20 +181,6 @@ def on_create_job_bundle_callback(
         if settings.override_frame_range:
             for state_set in state_sets_to_submit:
                 state_set.frame_range = settings.frame_list
-
-        # Add render element output directories to output_directories set
-        if settings.render_elements and not settings.ignore_render_elements_by_name:
-            try:
-                render_element_dirs = get_render_elements_output_directories()
-                output_directories.update(render_element_dirs)
-                _logger.debug(f"Added render element output directories: {render_element_dirs}")
-
-                # Update state sets with render element directories
-                for state_set in state_sets_to_submit:
-                    state_set.output_directories.update(render_element_dirs)
-
-            except Exception as e:
-                _logger.warning(f"Failed to get render element output directories: {e}")
 
     # BATCH_RENDER mode: no state sets needed — job bundle functions read scene
     # defaults directly from the pymxs API and submitter UI settings

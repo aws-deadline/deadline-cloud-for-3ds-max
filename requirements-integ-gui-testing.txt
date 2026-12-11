@@ -4,4 +4,4 @@ deadline-cloud-test-fixtures >= 0.18.26, < 0.19
 xa11y == 0.14.*
 pytest == 9.*
 pyyaml == 6.*
-botocore >= 1.37.5
+botocore >= 1.44.20

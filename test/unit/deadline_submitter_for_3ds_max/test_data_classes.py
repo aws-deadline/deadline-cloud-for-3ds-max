@@ -58,7 +58,6 @@ class TestStepData:
             state_set="MyStateSet",
             renderer="V_Ray_6",
             frame_range="1-100",
-            output_directories={"/output"},
             output_file_dir="/output",
             output_file_name="render_####",
             output_file_format=".png",

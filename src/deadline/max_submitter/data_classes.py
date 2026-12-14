@@ -130,7 +130,6 @@ class StateSetData:
     state_set: str
     renderer: str
     frame_range: str
-    output_directories: set[str]
     output_file_dir: str
     output_file_name: str
     output_file_format: str

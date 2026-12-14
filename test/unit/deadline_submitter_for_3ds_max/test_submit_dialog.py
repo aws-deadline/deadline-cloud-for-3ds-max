@@ -10,6 +10,7 @@ imports replaced by stubs. The base dialog is replaced by a plain class: these t
 ``_generate_export_bundle`` call ``on_create_job_bundle_callback``.
 """
 
+import ast
 import importlib.util
 import inspect
 import sys
@@ -23,14 +24,8 @@ from deadline.client.job_bundle.submission import AssetReferences
 from deadline.client.ui.dialogs._types import JobBundlePurpose
 from deadline.max_submitter.data_classes import RenderSubmitterUISettings
 
-_SOURCE_FILE = (
-    Path(__file__).resolve().parents[3]
-    / "src"
-    / "deadline"
-    / "max_submitter"
-    / "ui"
-    / "submit_dialog.py"
-)
+_SUBMITTER_DIR = Path(__file__).resolve().parents[3] / "src" / "deadline" / "max_submitter"
+_SOURCE_FILE = _SUBMITTER_DIR / "ui" / "submit_dialog.py"
 
 # The order deadline-cloud's SubmitJobToDeadlineDialog passes positional arguments in
 # (OnCreateJobBundleCallback, on_submit and _generate_export_bundle).
@@ -146,8 +141,6 @@ class TestWrapperArgumentOrder:
         kwargs = dialog._original_callback.call_args.kwargs
         assert kwargs["host_requirements"] == _HOST_REQUIREMENTS
         assert kwargs["purpose"] == purpose
-        # The dialog never passes output directories, so they come from the attachments tab.
-        assert kwargs["output_directories"] == {"C:/out"}
         # The render callback saves every render sticky setting itself, so the wrapper doesn't.
         settings.update_sticky_settings.assert_not_called()
 
@@ -275,3 +268,62 @@ class TestWrapperArgumentOrder:
         )
 
         assert not hasattr(settings, "host_requirements")
+
+
+def _callbacks_the_dialog_is_opened_with() -> list:
+    """(file, function) for each on_create_job_bundle_callback= passed to
+    SubmitMaxJobToDeadlineDialog in the submitter's modules."""
+    found = []
+    for source in sorted(_SUBMITTER_DIR.glob("*.py")):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "id", None) == "SubmitMaxJobToDeadlineDialog"
+            ):
+                continue
+            for keyword in node.keywords:
+                if keyword.arg == "on_create_job_bundle_callback":
+                    assert isinstance(keyword.value, ast.Name), source.name
+                    found.append((source.name, keyword.value.id))
+    return found
+
+
+def _parameter_names(filename: str, function: str) -> set:
+    tree = ast.parse((_SUBMITTER_DIR / filename).read_text(encoding="utf-8"))
+    [node] = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == function]
+    assert node.args.kwarg is None, "a **kwargs callback would accept anything"
+    return {a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs}
+
+
+class TestRenderRouteFitsEveryCallback:
+    """The render route calls the callback the dialog was opened with. The V-Ray Standalone
+    submitter opens it with on_create_vrscene_job_bundle_callback, which has no
+    output_directories parameter, so passing output_directories= made Submit and Export bundle
+    raise TypeError there."""
+
+    def test_both_submitters_are_found(self):
+        assert sorted(_callbacks_the_dialog_is_opened_with()) == [
+            ("max_render_submitter.py", "on_create_job_bundle_callback"),
+            ("vray_standalone_submitter.py", "on_create_vrscene_job_bundle_callback"),
+        ]
+
+    @pytest.mark.parametrize("filename, function", _callbacks_the_dialog_is_opened_with())
+    @pytest.mark.parametrize("host_requirements", [None, _HOST_REQUIREMENTS])
+    def test_callback_accepts_the_render_route_arguments(
+        self, submit_dialog_module, filename, function, host_requirements
+    ):
+        dialog = _dialog(submit_dialog_module)
+
+        dialog._on_create_job_bundle_wrapper(
+            dialog,
+            "/bundle",
+            _settings(),
+            [],
+            AssetReferences(),
+            host_requirements,
+            purpose=JobBundlePurpose.EXPORT,
+        )
+
+        passed = set(dialog._original_callback.call_args.kwargs)
+        assert passed <= _parameter_names(filename, function)

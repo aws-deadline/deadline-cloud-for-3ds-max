@@ -144,6 +144,7 @@ def on_create_vrscene_job_bundle_callback(
             end_frame,
             queue_parameters,
             asset_references,
+            host_requirements=host_requirements,
         )
 
     else:
@@ -159,10 +160,20 @@ def on_create_vrscene_job_bundle_callback(
             end_frame,
             queue_parameters,
             asset_references,
+            host_requirements=host_requirements,
         )
 
     # Save sticky settings
     settings.save_sticky_settings()
+
+
+def _add_host_requirements(
+    job_template: dict[str, Any], host_requirements: Optional[dict[str, Any]]
+) -> None:
+    """Give every step the Host requirements tab value, as the 3ds Max render job does."""
+    if host_requirements:
+        for step in job_template["steps"]:
+            step["hostRequirements"] = host_requirements
 
 
 def _get_export_maxscript(settings, start_frame: int, end_frame: int) -> str:
@@ -185,6 +196,7 @@ def _create_combined_export_render_job_bundle(
     end_frame: int,
     queue_parameters: list[dict[str, Any]],
     asset_references: AssetReferences,
+    host_requirements: Optional[dict[str, Any]] = None,
 ) -> None:
     """
     Create job bundle with export + render steps (farm mode).
@@ -335,6 +347,8 @@ def _create_combined_export_render_job_bundle(
 
         job_template["steps"] = [export_step, render_step]
 
+    _add_host_requirements(job_template, host_requirements)
+
     # Add queue parameters
     parameter_values.extend(queue_parameters)
 
@@ -387,6 +401,7 @@ def _create_vrscene_render_job_bundle(
     queue_parameters: list[dict[str, Any]],
     asset_references: AssetReferences,
     export_job_dependency: bool = False,
+    host_requirements: Optional[dict[str, Any]] = None,
 ) -> None:
     """
     Create job bundle for vrscene render job (local export mode).
@@ -455,6 +470,8 @@ def _create_vrscene_render_job_bundle(
             end_frame,
             vray_executable,
         )
+
+    _add_host_requirements(job_template, host_requirements)
 
     # Add queue parameters
     parameter_values.extend(queue_parameters)

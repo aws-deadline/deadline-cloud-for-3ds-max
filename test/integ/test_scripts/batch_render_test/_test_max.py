@@ -50,7 +50,6 @@ def main(job_history_dir: str, output_dir: str):
         settings,
         widget.shared_job_settings.get_parameters(),
         widget.job_attachments.get_asset_references(),
-        {output_dir},
         widget.host_requirements.get_requirements(),
         purpose=JobBundlePurpose.EXPORT,
     )
